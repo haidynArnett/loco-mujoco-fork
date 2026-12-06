@@ -1,0 +1,7 @@
+method,seed,cond,target,switch_step,switch_s,n_episodes,fell_before_switch_rate,fell_before_switch_rate_lo,fell_before_switch_rate_hi,no_fall_after_switch_rate,no_fall_after_switch_rate_lo,no_fall_after_switch_rate_hi,switched_rate,switched_rate_lo,switched_rate_hi,switch_success_rate,switch_success_rate_lo,switch_success_rate_hi,latency_s_median,latency_s_median_lo,latency_s_median_hi,latency_strides_median,latency_strides_median_lo,latency_strides_median_hi,pre_acc,pre_acc_lo,pre_acc_hi,post_acc,post_acc_lo,post_acc_hi,post_cycles,post_rejected_cycles
+synthetic,0,neutral_to_march,neutral>stomp,1000,10.0,4,0.0,,,1.0,,,1.0,,,1.0,,,0.96,,,0.0,,,1.0,,,1.0,,,32,0
+synthetic,0,march_to_neutral,stomp>neutral,1000,10.0,4,0.0,,,1.0,,,1.0,,,1.0,,,1.9700000000000002,,,1.0,,,1.0,,,1.0,,,25,3
+synthetic,0,neutral_to_march_2s_late,neutral>stomp,1000,10.0,4,0.0,,,1.0,,,1.0,,,1.0,,,2.33,,,1.0,,,1.0,,,0.8709677419354839,,,31,0
+synthetic,pooled,neutral_to_march,neutral>stomp,1000,10.0,4,0.0,,,1.0,,,1.0,,,1.0,,,0.96,,,0.0,,,1.0,,,1.0,,,32,0
+synthetic,pooled,march_to_neutral,stomp>neutral,1000,10.0,4,0.0,,,1.0,,,1.0,,,1.0,,,1.9700000000000002,,,1.0,,,1.0,,,1.0,,,25,3
+synthetic,pooled,neutral_to_march_2s_late,neutral>stomp,1000,10.0,4,0.0,,,1.0,,,1.0,,,1.0,,,2.33,,,1.0,,,1.0,,,0.8709677419354839,,,31,0

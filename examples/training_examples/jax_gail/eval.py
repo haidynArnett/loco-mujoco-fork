@@ -1,8 +1,11 @@
 import os
+import hashlib
 import argparse
 
 from loco_mujoco import TaskFactory
 from loco_mujoco.algorithms import GAILJax
+from loco_mujoco.task_factories import CustomDatasetConf
+from loco_mujoco.trajectory import Trajectory
 
 from omegaconf import OmegaConf
 
@@ -13,6 +16,8 @@ os.environ['XLA_FLAGS'] = (
 parser = argparse.ArgumentParser(description='Run evaluation with GAILJax.')
 parser.add_argument('--path', type=str, required=True, help='Path to the agent pkl file')
 parser.add_argument('--use_mujoco', action='store_true', help='Use MuJoCo for evaluation instead of Mjx')
+parser.add_argument('--traj', type=str, default=None,
+                    help='Trajectory .npz the agent was trained on (default: the file saved with the agent)')
 args = parser.parse_args()
 
 # Use the path from command line arguments
@@ -26,7 +31,37 @@ factory = TaskFactory.get_factory_cls(config.experiment.task_factory.name)
 # create env
 OmegaConf.set_struct(config, False)  # Allow modifications
 config.experiment.env_params["headless"] = False
-env = factory.make(**config.experiment.env_params, **config.experiment.task_factory.params)
+factory_params = OmegaConf.to_container(config.experiment.task_factory.params, resolve=True)
+custom_traj_path = OmegaConf.select(config, "experiment.custom_traj_path", default=None)
+if args.traj or custom_traj_path:  # same reference data as in training (initial states / termination come from it)
+    # experiment.py saves the path relative to the repository root (three folders above this file's folder), or only
+    # the file name for a file outside it; agents saved before that hold an absolute path
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+    if args.traj:
+        if not os.path.isfile(args.traj):
+            parser.error(f"--traj: file not found: {args.traj}")
+        traj_path = args.traj
+    elif os.path.isabs(custom_traj_path) and os.path.isfile(custom_traj_path):
+        traj_path = custom_traj_path
+    elif os.path.isfile(os.path.join(repo_root, custom_traj_path)):
+        traj_path = os.path.normpath(os.path.join(repo_root, custom_traj_path))
+    elif os.path.isabs(custom_traj_path):
+        parser.error(f"trajectory saved with the agent not found: {custom_traj_path}; pass the file with --traj")
+    else:
+        parser.error(f"trajectory saved with the agent not found: {custom_traj_path} (a relative path is looked up "
+                     f"from the repository root {repo_root}); pass the file with --traj")
+    custom_traj_sha1 = OmegaConf.select(config, "experiment.custom_traj_sha1", default=None)
+    if custom_traj_sha1:
+        with open(traj_path, "rb") as f:
+            traj_sha1 = hashlib.sha1(f.read()).hexdigest()
+        if traj_sha1 != custom_traj_sha1:
+            msg = f"{traj_path} has sha1 {traj_sha1}, but the agent was trained on a file with sha1 {custom_traj_sha1}"
+            if not args.traj:
+                parser.error(f"{msg}; pass the training file with --traj (or this file, to use it anyway)")
+            print(f"Warning: {msg}; using it because --traj was given")
+    factory_params.pop("default_dataset_conf", None)
+    factory_params["custom_dataset_conf"] = CustomDatasetConf(traj=Trajectory.load(traj_path))
+env = factory.make(**config.experiment.env_params, **factory_params)
 
 # Determine which evaluation environment to run
 if args.use_mujoco:

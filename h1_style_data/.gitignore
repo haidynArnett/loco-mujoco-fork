@@ -1,0 +1,3 @@
+# The repository's root .gitignore ignores every data/ folder.
+# This data/ folder holds the shared style data, so git keeps it.
+!/data/

@@ -1,0 +1,192 @@
+{
+  "version": "1.1",
+  "frozen": "2026-12-03",
+  "note": "Frozen evaluation prompts for M6. Do not edit after the first evaluation run; a change needs a new version and a re-run of every method. train_templates is an exact copy of h1_style_data/labels/text_templates.json. Each held-out paraphrase avoids every key word of its style's templates (any inflection, also inside other words) and every cue of the other style. To make a rollout --cond_file, add 'vector' (the method's text embedding) to each entry of 'conditions'. sha256 = SHA-256 of the UTF-8 JSON list [[name, text, target_style, group], ...] of 'conditions' in file order, separators (',', ':'), ensure_ascii=False.",
+  "changes": "1.1 (2026-12-03, before any evaluation run): neutral_h2, stomp_h2, stomp_h3 and stomp_h4 reworded, because they used words of their own style's templates ('pace'; 'feet', 'foot'); avoided_key_words completed with every style-specific template word (pace, hang; feet, foot, lift, swing).",
+  "styles": {
+    "neutral": "Neutral: normal walking (100STYLE Neutral_FW)",
+    "stomp": "March: high knees, bent-arm swing, harder foot strikes (100STYLE March_FW)"
+  },
+  "avoided_key_words": {
+    "neutral": [
+      "normal",
+      "relax",
+      "calm",
+      "natural",
+      "ordinar",
+      "pace",
+      "hang"
+    ],
+    "stomp": [
+      "march",
+      "knee",
+      "stomp",
+      "high",
+      "bent",
+      "bend",
+      "feet",
+      "foot",
+      "lift",
+      "swing"
+    ]
+  },
+  "train_templates": {
+    "neutral": [
+      "walk normally",
+      "walk forward at a relaxed, normal pace",
+      "take ordinary, calm steps",
+      "walk naturally with your arms hanging relaxed"
+    ],
+    "stomp": [
+      "march with high knees",
+      "lift your knees high and swing your bent arms as you walk",
+      "march forward, stomping your feet",
+      "walk with high, stomping steps"
+    ]
+  },
+  "heldout_paraphrases": {
+    "neutral": [
+      {
+        "id": "neutral_h1",
+        "text": "just walk the way you usually do",
+        "rationale": "Everyday gait by reference to habit; no style word and no leg or arm cue."
+      },
+      {
+        "id": "neutral_h2",
+        "text": "stroll along in an easy, everyday way",
+        "rationale": "'stroll' and 'everyday' describe unhurried, unremarkable walking; no template word ('pace' is in a Neutral template)."
+      },
+      {
+        "id": "neutral_h3",
+        "text": "walk without any exaggerated movements, arms loose at your sides",
+        "rationale": "Says what to leave out (exaggeration) and gives the arm cue: arms down, neither flexed nor pumped."
+      },
+      {
+        "id": "neutral_h4",
+        "text": "walk the way most people walk down a street",
+        "rationale": "Typical gait by reference to other people; tests the meaning 'typical' without the word 'normal'."
+      }
+    ],
+    "stomp": [
+      {
+        "id": "stomp_h1",
+        "text": "raise each upper leg toward hip level with every step, like a soldier on parade",
+        "rationale": "The leg lift described by the thigh position plus a parade image, without 'knee', 'high' or 'march'."
+      },
+      {
+        "id": "stomp_h2",
+        "text": "bring each leg up toward your chest on every step and pound the ground with each landing",
+        "rationale": "Leg lift and hard foot strikes, the two leg cues of the March clip, in new words ('feet' is in a March template)."
+      },
+      {
+        "id": "stomp_h3",
+        "text": "pull each leg way up off the floor and bring it down hard, arms pumping at a right angle",
+        "rationale": "Leg clearance, hard landing and the flexed-elbow arm swing, without 'high', 'stomp', 'bent' or 'feet'."
+      },
+      {
+        "id": "stomp_h4",
+        "text": "walk as if climbing over a shoebox with each stride, and land every stride with a thud",
+        "rationale": "An obstacle image that needs a high foot lift, plus an impact cue; names no body part, and uses 'walk' as the Neutral paraphrases do."
+      }
+    ]
+  },
+  "conditions": [
+    {
+      "name": "neutral_t1",
+      "text": "walk normally",
+      "target_style": "neutral",
+      "group": "train_template"
+    },
+    {
+      "name": "neutral_t2",
+      "text": "walk forward at a relaxed, normal pace",
+      "target_style": "neutral",
+      "group": "train_template"
+    },
+    {
+      "name": "neutral_t3",
+      "text": "take ordinary, calm steps",
+      "target_style": "neutral",
+      "group": "train_template"
+    },
+    {
+      "name": "neutral_t4",
+      "text": "walk naturally with your arms hanging relaxed",
+      "target_style": "neutral",
+      "group": "train_template"
+    },
+    {
+      "name": "stomp_t1",
+      "text": "march with high knees",
+      "target_style": "stomp",
+      "group": "train_template"
+    },
+    {
+      "name": "stomp_t2",
+      "text": "lift your knees high and swing your bent arms as you walk",
+      "target_style": "stomp",
+      "group": "train_template"
+    },
+    {
+      "name": "stomp_t3",
+      "text": "march forward, stomping your feet",
+      "target_style": "stomp",
+      "group": "train_template"
+    },
+    {
+      "name": "stomp_t4",
+      "text": "walk with high, stomping steps",
+      "target_style": "stomp",
+      "group": "train_template"
+    },
+    {
+      "name": "neutral_h1",
+      "text": "just walk the way you usually do",
+      "target_style": "neutral",
+      "group": "heldout_paraphrase"
+    },
+    {
+      "name": "neutral_h2",
+      "text": "stroll along in an easy, everyday way",
+      "target_style": "neutral",
+      "group": "heldout_paraphrase"
+    },
+    {
+      "name": "neutral_h3",
+      "text": "walk without any exaggerated movements, arms loose at your sides",
+      "target_style": "neutral",
+      "group": "heldout_paraphrase"
+    },
+    {
+      "name": "neutral_h4",
+      "text": "walk the way most people walk down a street",
+      "target_style": "neutral",
+      "group": "heldout_paraphrase"
+    },
+    {
+      "name": "stomp_h1",
+      "text": "raise each upper leg toward hip level with every step, like a soldier on parade",
+      "target_style": "stomp",
+      "group": "heldout_paraphrase"
+    },
+    {
+      "name": "stomp_h2",
+      "text": "bring each leg up toward your chest on every step and pound the ground with each landing",
+      "target_style": "stomp",
+      "group": "heldout_paraphrase"
+    },
+    {
+      "name": "stomp_h3",
+      "text": "pull each leg way up off the floor and bring it down hard, arms pumping at a right angle",
+      "target_style": "stomp",
+      "group": "heldout_paraphrase"
+    },
+    {
+      "name": "stomp_h4",
+      "text": "walk as if climbing over a shoebox with each stride, and land every stride with a thud",
+      "target_style": "stomp",
+      "group": "heldout_paraphrase"
+    }
+  ],
+  "sha256": "fb03be9ad7c769ff82bfe88c6fbd3f2e8ed3b8011862b790f4f7310e06f051ff"
+}

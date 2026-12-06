@@ -1,0 +1,5 @@
+# The repository's root .gitattributes stores every *.gif with Git LFS.
+# The preview gif in this folder is stored as a normal git file instead.
+*.gif -filter -diff -merge -text
+# Patch files keep LF line endings in every checkout (also with core.autocrlf=true), so git apply accepts them.
+*.patch eol=lf

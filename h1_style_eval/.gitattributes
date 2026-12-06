@@ -1,0 +1,2 @@
+# Patch files keep LF line endings in every checkout (also with core.autocrlf=true), so git apply accepts them.
+*.patch eol=lf
