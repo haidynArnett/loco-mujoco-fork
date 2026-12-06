@@ -20,6 +20,12 @@ wandb:
   project: "gail"
 
 experiment:
+  # trajectory made with make_locomujoco_traj.py. Give it relative to the launch directory, not as an absolute
+  # path: Hydra and wandb record the value as typed, local folders included.
+  # When set, default_dataset_conf below is ignored and only the custom data is used. The agent is saved without
+  # local folders: with the path relative to the repository root (only the file name for a file outside the
+  # repository) and the file's sha1 (custom_traj_sha1); eval.py finds the file from these, or takes --traj.
+  custom_traj_path: null
   task_factory:
     name: ImitationFactory
     params:

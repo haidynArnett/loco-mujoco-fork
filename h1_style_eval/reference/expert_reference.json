@@ -1,0 +1,296 @@
+{
+ "note": "Expert reference for h1_style_eval. Strides from h1_neutral_march_100hz.npz with gait_metrics DEFAULT_PARAMS; compare rollouts processed with the same code. Rebuild with make_expert_reference.py.",
+ "source": {
+  "trajectory": "h1_neutral_march_100hz.npz",
+  "trajectory_bytes": 51655936,
+  "style_summary": "style_summary.csv",
+  "text_templates": "text_templates.json"
+ },
+ "fps": 100.0,
+ "params": {
+  "h_on": 0.04,
+  "h_off": 0.055,
+  "v_on": 0.5,
+  "v_off": 0.8,
+  "h_contact": 0.015,
+  "min_stance_s": 0.1,
+  "min_swing_s": 0.1,
+  "signal_smooth_s": 0.05,
+  "feature_smooth_s": 0.02,
+  "deriv_dt_s": 0.03333333333333333,
+  "td_window_s": 0.1,
+  "stride_min_s": 0.5,
+  "stride_max_s": 2.2,
+  "ground": "auto",
+  "drop_initial_onset": true
+ },
+ "stomp_reference_medians": {
+  "neutral": {
+   "knee_max_deg": 62.92,
+   "hip_flex_max_deg": 28.07,
+   "clearance_cm": 4.53
+  },
+  "stomp": {
+   "knee_max_deg": 90.98,
+   "hip_flex_max_deg": 52.26,
+   "clearance_cm": 13.57
+  }
+ },
+ "style_features": [
+  "cadence_spm",
+  "stride_len_m",
+  "knee_max_deg",
+  "hip_flex_max_deg",
+  "clearance_cm",
+  "touchdown_speed_m_s",
+  "elbow_bend_deg",
+  "shoulder_swing_deg",
+  "pelvis_pitch_deg"
+ ],
+ "attributes": [
+  "knee_max_deg",
+  "hip_flex_max_deg",
+  "clearance_cm",
+  "elbow_bend_deg",
+  "cadence_spm",
+  "touchdown_speed_m_s"
+ ],
+ "nuisance_features": [
+  "speed_m_s",
+  "turn_rate_deg_s",
+  "turn_rate_signed_deg_s"
+ ],
+ "style_feature_scaler": {
+  "feats": [
+   "cadence_spm",
+   "stride_len_m",
+   "knee_max_deg",
+   "hip_flex_max_deg",
+   "clearance_cm",
+   "touchdown_speed_m_s",
+   "elbow_bend_deg",
+   "shoulder_swing_deg",
+   "pelvis_pitch_deg"
+  ],
+  "mean": [
+   101.71269466650847,
+   0.8480040843535113,
+   77.28188625527372,
+   40.95919950674169,
+   9.300143206315242,
+   0.5008296037974701,
+   36.037790108554795,
+   12.349624098480918,
+   1.1872225597472377
+  ],
+  "std": [
+   14.693412524893995,
+   0.24608521577052872,
+   14.39236530009998,
+   12.347849412719343,
+   4.825706530518547,
+   0.20876107425004745,
+   28.050917441451126,
+   2.9827540766910468,
+   2.1022248575206333
+  ]
+ },
+ "n_strides": {
+  "neutral": 79,
+  "stomp": 94
+ },
+ "feature_medians": {
+  "neutral": {
+   "cadence_spm": 86.95652173913044,
+   "stride_len_m": 1.0355319946645771,
+   "speed_m_s": 0.713360801386647,
+   "turn_deg": 41.823769973699655,
+   "knee_max_deg": 62.70520680413975,
+   "hip_flex_max_deg": 27.94590721896893,
+   "clearance_cm": 4.126458117231757,
+   "touchdown_speed_m_s": 0.2963666236805034,
+   "elbow_bend_deg": 5.806902931102736,
+   "shoulder_swing_deg": 10.96455844869628,
+   "pelvis_pitch_deg": 2.4673591682515355,
+   "stomp_score": -0.02520658126654852,
+   "turn_rate_deg_s": 31.1885683103536,
+   "turn_rate_signed_deg_s": 1.1940535118114584,
+   "duration_s": 1.38
+  },
+  "stomp": {
+   "cadence_spm": 114.83516483516483,
+   "stride_len_m": 0.7894545109671025,
+   "speed_m_s": 0.7038262167721356,
+   "turn_deg": 36.422092755025304,
+   "knee_max_deg": 90.69524232762585,
+   "hip_flex_max_deg": 51.95472312857268,
+   "clearance_cm": 13.369893394661531,
+   "touchdown_speed_m_s": 0.6724570170329859,
+   "elbow_bend_deg": 62.17351584680576,
+   "shoulder_swing_deg": 13.000747477774123,
+   "pelvis_pitch_deg": 0.12399649496778566,
+   "stomp_score": 0.9902309791781994,
+   "turn_rate_deg_s": 33.415788741180876,
+   "turn_rate_signed_deg_s": -1.7389464189400226,
+   "duration_s": 1.045
+  }
+ },
+ "feature_q25": {
+  "neutral": {
+   "cadence_spm": 84.50704225352113,
+   "stride_len_m": 0.8478214741042334,
+   "speed_m_s": 0.6435817006082849,
+   "turn_deg": 23.399924572395367,
+   "knee_max_deg": 61.67935375526176,
+   "hip_flex_max_deg": 26.77222586600763,
+   "clearance_cm": 3.5620418204551156,
+   "touchdown_speed_m_s": 0.2716706843043638,
+   "elbow_bend_deg": 5.115405173797628,
+   "shoulder_swing_deg": 8.691512107860621,
+   "pelvis_pitch_deg": 1.8366591369696368,
+   "stomp_score": -0.06336167173118123,
+   "turn_rate_deg_s": 15.811950405870654,
+   "turn_rate_signed_deg_s": -31.601021412970425,
+   "duration_s": 1.34
+  },
+  "stomp": {
+   "cadence_spm": 112.14953271028037,
+   "stride_len_m": 0.6805687682177077,
+   "speed_m_s": 0.6274006147933201,
+   "turn_deg": 12.628717095738235,
+   "knee_max_deg": 88.16738179409026,
+   "hip_flex_max_deg": 49.66319898626179,
+   "clearance_cm": 12.090388635329465,
+   "touchdown_speed_m_s": 0.6139911090347349,
+   "elbow_bend_deg": 58.92501702155218,
+   "shoulder_swing_deg": 11.719781317398116,
+   "pelvis_pitch_deg": -1.0262563136919853,
+   "stomp_score": 0.9091761358585393,
+   "turn_rate_deg_s": 12.093923729045903,
+   "turn_rate_signed_deg_s": -35.90420720009005,
+   "duration_s": 1.03
+  }
+ },
+ "feature_q75": {
+  "neutral": {
+   "cadence_spm": 89.55223880597015,
+   "stride_len_m": 1.1891977259389463,
+   "speed_m_s": 0.7735218511362421,
+   "turn_deg": 78.59633701846232,
+   "knee_max_deg": 63.40982564624633,
+   "hip_flex_max_deg": 29.367003009697957,
+   "clearance_cm": 4.9851821268875565,
+   "touchdown_speed_m_s": 0.3164720664597651,
+   "elbow_bend_deg": 6.807396285997963,
+   "shoulder_swing_deg": 13.21878413816115,
+   "pelvis_pitch_deg": 3.2924296793776406,
+   "stomp_score": 0.03370885936672129,
+   "turn_rate_deg_s": 55.42456934941163,
+   "turn_rate_signed_deg_s": 26.868077810828552,
+   "duration_s": 1.42
+  },
+  "stomp": {
+   "cadence_spm": 116.50485436893203,
+   "stride_len_m": 0.8778015883358413,
+   "speed_m_s": 0.7610388880064038,
+   "turn_deg": 68.77515073563251,
+   "knee_max_deg": 92.7883011293292,
+   "hip_flex_max_deg": 54.20583758809082,
+   "clearance_cm": 14.62486436691567,
+   "touchdown_speed_m_s": 0.7532132927924715,
+   "elbow_bend_deg": 64.36767508579936,
+   "shoulder_swing_deg": 14.920576554835641,
+   "pelvis_pitch_deg": 0.9970101973539371,
+   "stomp_score": 1.0539218310470324,
+   "turn_rate_deg_s": 65.58373425002176,
+   "turn_rate_signed_deg_s": 32.9386225250323,
+   "duration_s": 1.07
+  }
+ },
+ "oracle": {
+  "stride_acc": 1.0,
+  "balanced_stride_acc": 1.0,
+  "stomp_min": {
+   "neutral": -0.19849844962712573,
+   "stomp": 0.5194038129302272
+  },
+  "stomp_max": {
+   "neutral": 0.1521041524193705,
+   "stomp": 1.3490100452232985
+  },
+  "nuisance_speed_turn_cv_balanced_acc": 0.49515216805817397
+ },
+ "fd_noise_floor": {
+  "20": {
+   "neutral": {
+    "n": 20,
+    "median": 0.6081191154025425,
+    "p95": 1.2985321293732695
+   },
+   "stomp": {
+    "n": 20,
+    "median": 0.939789403984689,
+    "p95": 1.5562307608384887
+   },
+   "neutral_vs_stomp_median": 26.00633072811175
+  },
+  "30": {
+   "neutral": {
+    "n": 30,
+    "median": 0.4076390389257165,
+    "p95": 0.9096985515501568
+   },
+   "stomp": {
+    "n": 30,
+    "median": 0.6817728279377788,
+    "p95": 1.0764081323747168
+   },
+   "neutral_vs_stomp_median": 25.76743190238465
+  },
+  "39": {
+   "neutral": {
+    "n": 39,
+    "median": 0.3073762190080416,
+    "p95": 0.6674588264539495
+   },
+   "stomp": {
+    "n": 39,
+    "median": 0.5497332175058971,
+    "p95": 0.8416588631976641
+   },
+   "neutral_vs_stomp_median": 25.6197302898567
+  }
+ },
+ "pelvis": {
+  "neutral": {
+   "tilt_median_deg": 3.186471572880878,
+   "tilt_max_deg": 9.298867309751492,
+   "height_min_m": 1.02497398853302,
+   "height_max_m": 1.0728086233139038,
+   "duration_s": 118.61,
+   "n_strides": 79
+  },
+  "stomp": {
+   "tilt_median_deg": 2.333657512472112,
+   "tilt_max_deg": 7.736464212293779,
+   "height_min_m": 1.0160905122756958,
+   "height_max_m": 1.0680761337280273,
+   "duration_s": 104.37,
+   "n_strides": 94
+  }
+ },
+ "train_templates": {
+  "neutral": [
+   "walk normally",
+   "walk forward at a relaxed, normal pace",
+   "take ordinary, calm steps",
+   "walk naturally with your arms hanging relaxed"
+  ],
+  "stomp": [
+   "march with high knees",
+   "lift your knees high and swing your bent arms as you walk",
+   "march forward, stomping your feet",
+   "walk with high, stomping steps"
+  ]
+ }
+}

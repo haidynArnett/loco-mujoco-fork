@@ -1,0 +1,4 @@
+# Recorded rollouts are large; they name files by file name and sha1 only, but files recorded before that rule may
+# still hold local absolute paths (check_rollout_file.py warns). Share results/, not runs/.
+runs/
+__pycache__/

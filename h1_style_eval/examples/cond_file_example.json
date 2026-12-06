@@ -1,0 +1,5 @@
+{"conditions": [
+  {"name": "neutral_t1", "vector": [1.0, 0.0], "target_style": "neutral", "text": "walk normally", "group": "train_template"},
+  {"name": "stomp_t1", "vector": [0.0, 1.0], "target_style": "stomp", "text": "march with high knees", "group": "train_template"},
+  {"name": "stomp_h1", "vector": [0.2, 0.8], "target_style": "stomp", "text": "raise each upper leg toward hip level with every step, like a soldier on parade", "group": "heldout_paraphrase"}
+]}

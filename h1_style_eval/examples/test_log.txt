@@ -1,0 +1,66 @@
+PASS  leg kinematics vs mujoco.mj_kinematics: max |diff| pos 8.9e-16 m, rot 1.0e-15
+PASS  expert neutral: stride accuracy: 1.000 (oracle 1.0)
+PASS  expert neutral: episode median stomp: -0.052..0.005 (expected about -0.06..0.02)
+PASS  expert neutral: strides per 20 s window: [11, 12, 12, 12, 10] (expected 10-12)
+PASS  expert neutral: no falls, all walking and style successes: falls 0, walking 1.00, success 1.00
+PASS  expert stomp: stride accuracy: 1.000 (oracle 1.0)
+PASS  expert stomp: episode median stomp: 0.936..1.095 (expected about 0.92..1.11)
+PASS  expert stomp: strides per 20 s window: [16, 16, 16, 17, 12] (expected 12-17)
+PASS  expert stomp: no falls, all walking and style successes: falls 0, walking 1.00, success 1.00
+PASS  expert: balanced stride accuracy / commanded-style success: 1.00 / 1.00
+PASS  expert: speed+turn classifier near chance: balanced accuracy 0.48 (chance 0.5)
+PASS  expert neutral: Frechet distance vs same-n noise floor: 0.25 vs floor median 0.41 / p95 0.91 (n = 30; the windows are part of the reference set, so below the floor)
+PASS  expert stomp: Frechet distance vs same-n noise floor: 0.48 vs floor median 0.68 / p95 1.08 (n = 30; the windows are part of the reference set, so below the floor)
+INFO  runtime on the expert file (10 episodes x 20 s): gait 0.2 s, statistics 1.6 s, figures + report 1.2 s, total 2.9 s
+PASS  training seeds come from train_seed: methods.csv rows ['0', '1', 'pooled'], n_seeds 2, balanced stride accuracy over seeds 1.00 +- 0.00
+PASS  Neutral legs + March arms: stomp ignores the arms: median stomp -0.028, stride accuracy vs the March command 0.00
+PASS  Neutral legs + March arms: elbow shows up in M4: elbow bend 62.7 deg (expert March 62.2, Neutral 5.8); knee 62.5 (expert Neutral 62.7, March 90.7), FD to Neutral 5.3 (floor 0.41)
+PASS  neutral at 0.8x playback: stride accuracy 1.00, median stomp -0.025 (clean -0.028), cadence 70.2 = 0.807 x clean, FD 1.89
+PASS  neutral at 1.2x playback: stride accuracy 1.00, median stomp -0.034 (clean -0.028), cadence 104.3 = 1.200 x clean, FD 1.73
+PASS  neutral with 1 deg joint noise: stride accuracy 1.00, strides 47 (clean 47), median stomp -0.027 (clean -0.028), FD 0.26 (floor p95 0.91)
+PASS  neutral with 2 deg joint noise: stride accuracy 1.00, strides 47 (clean 47), median stomp 0.003 (clean -0.028), FD 0.48 (floor p95 0.91)
+PASS  neutral with 3 deg joint noise: stride accuracy 1.00, strides 48 (clean 47), median stomp 0.022 (clean -0.028), FD 1.08 (floor p95 0.91)
+PASS  stomp at 0.8x playback: stride accuracy 1.00, median stomp 0.996 (clean 0.974), cadence 91.6 = 0.794 x clean, FD 3.21
+PASS  stomp at 1.2x playback: stride accuracy 1.00, median stomp 0.964 (clean 0.974), cadence 137.9 = 1.195 x clean, FD 3.42
+PASS  stomp with 1 deg joint noise: stride accuracy 1.00, strides 65 (clean 65), median stomp 0.981 (clean 0.974), FD 0.46 (floor p95 1.08)
+PASS  stomp with 2 deg joint noise: stride accuracy 1.00, strides 65 (clean 65), median stomp 1.007 (clean 0.974), FD 0.49 (floor p95 1.08)
+PASS  stomp with 3 deg joint noise: stride accuracy 1.00, strides 65 (clean 65), median stomp 0.999 (clean 0.974), FD 0.77 (floor p95 1.08)
+PASS  smooth sweep: monotone and even: Spearman rho 1.00 (episodes 1.00), largest jump / span 0.124 (0.1 = even ramp), span 0.83
+PASS  smooth sweep: fall rate per alpha: 0.25 at alpha 0.7 (one injected fall in 4 episodes), max 0.00 elsewhere
+PASS  step sweep: flagged as a jump: largest jump / span 1.00 between alpha 0.4-0.5, rho 0.87
+PASS  switch neutral_to_march (motion switches at the next left touch-down): switched 1.00, latency 0 cycles / 0.96 s, rejected cycles after the switch 0 of 32, accuracy before 1.00 after 1.00
+PASS  switch march_to_neutral (motion switches at the next left touch-down): switched 1.00, latency 1 cycles / 1.97 s, rejected cycles after the switch 3 of 25, accuracy before 1.00 after 1.00
+PASS  switch with the motion 2 s late: latency 1 cycles / 2.33 s
+PASS  every episode falls within 1 s: fall rate 1.00, median time to fall 0.65 s, strides 0, walking 0.00, success 0.00, balanced stride accuracy nan (no strides)
+PASS  unconditioned K=1, d=0 (scored as if commanded with each style): balanced stride accuracy 0.50, commanded-style success 0.50
+PASS  NaN frames end the episode as a failure: 3 episodes ended by non-finite qpos at [15.0, 8.0, 5.0] s (injected at 15, 8 and 5 s); NaN after a real fall ignored (cause absorbing)
+PASS  text conditions (M6): training templates vs held-out paraphrases: templates: 2 texts, balanced stride accuracy 1.00; held-out: 2 texts, 0.50 (the March paraphrase is walked Neutral); the text in neither list is left out of M6
+PASS  unnamed codes without a map: no M2: balanced stride accuracy nan, fall rate 0.00
+PASS  map_codes on the calibration run: mapping {'code0': 'stomp', 'code1': 'neutral'}, margin 1.03, stability 1.00
+PASS  unnamed codes with the calibration map: balanced stride accuracy 1.00, success 1.00 (6 base episodes of the test file; the alpha 0 / 1 sweep ends of the other file are labelled by condition vector and used in M7 only, not counted twice)
+PASS  map_codes.py text form in evaluate.py (SEED = calibration rollout seed): "infogail_like@1000:..." gives balanced stride accuracy 1.00; a map with the test run's rollout seed (@0) is refused
+PASS  code sweep oriented by the mapped ends: ends stomp>neutral, oriented Spearman rho 1.00, span 1.00
+PASS  code switches labelled by vector (one producer label was wrong): stomp>neutral (labelled neutral>stomp by the producer, warning given) and neutral>stomp (unlabelled); switched 1.00 / 1.00, latency 1 / 0 cycles
+PASS  median time to fall = survival-curve median (5 of 10 episodes fall): 8.0 s (falls at [1.0, 2.0, 3.0, 6.0, 8.0] s, 5 episodes reach 20 s; the plain median of the 10 times would be 14.0 s), censored False
+PASS  zero root quaternion ends the episode: cause bad_quaternion at 1.00 s (zeroed at 1 s)
+PASS  no CI when fewer than 5 episodes carry the value (survivors): Neutral: 5 strides from 2 of 5 episodes, stride accuracy 1.00 with CI [nan, nan], fall rate 1.00 [1.00, 1.00]; March: 5 of 5 episodes, stride accuracy CI [1.00, 1.00]
+PASS  goal_type other than NoGoal is flagged: warning given
+PASS  alpha sweep with an end that has no strides: no span, no jump ratio: alphas with strides 10 of 11, span nan, largest jump / span nan, Spearman rho 1.00 over the alphas with strides
+PASS  rho CI n/a when an alpha has strides from fewer than 5 episodes: alpha 0.5: 35 strides, fall rate 0.62; rho 0.86 with CI [nan, nan] (before the fix: [1.00, 1.00], which excluded the point value), largest jump / span 0.55
+PASS  median time to fall over files with different horizons (Kaplan-Meier): 10.00 s, censored False (4 episodes end at their 3 s horizon, 4 fall at 10 s; a median with non-falls at their horizon gave 3.00 s)
+PASS  warnings: seeds with different E; two seeds of one pkl with one --train-seed label: 1 and 1 warnings: WARNING seeds_diff_E: its training seeds were recorded with different numbers of episodes (seed 0: E = 5, seed / WARNING one_pkl_two_seeds training seed 0: files from 2 different agents (pkl, --train_seed_index) share this 
+PASS  M5 classifier sees the turning direction (signed turn rate): same Neutral windows turned +30 / -30 deg/s: balanced accuracy 0.71 with the signed turn rate (0.32 with speed and unsigned turn rate only); median signed turn rate +31.9 / -27.7 deg/s, stride accuracy 1.00 / 0.00
+PASS  Frechet CI with --boot 100 (fewer than the 200 FD replicates): FD to Neutral 0.31 [0.25, 0.51], to March 0.53 [0.39, 0.71] (before the fix: n/a below --boot 190)
+PASS  JSON map: unused map reported; a used one shows margin and stability: WARNING --code-map map_other_agent.json: not used; no map in it fits the agent and training seed of edge_codes_test.npz, ...; edge_codes_test.npz (infogail_like training seed 3): code map {'code0': 'stomp', 'code1': 'neutral'} from code_map.json (calibration rollout seed 1000 ...
+PASS  code map matched by agent_sha1: two agents saved as one file name in different folders: map_codes.py names the agent InfoGAILJax_saved.pkl with sha1 a7e7d3b4d4f6...; evaluate.py targets of agent a ['neutral', 'stomp'], of agent b ['unknown'] (map not used), 1 warning about files from different agents
+PASS  rollout_eval.py --code-map matched by agent_sha1: pkl of agent a: map used without a warning, recorded as map_a.json with agent_match True; pkl of agent b (same file name): a warning that no map in the file is of this agent, agent_match False recorded
+PASS  older files with an absolute agent_path match as before: evaluate.py: the map of the same path is used (balanced stride accuracy 1.00), the map of another path is not (nan, 1 warning); rollout_eval.py: the pkl at the map's path gets no warning, the pkl of agent b warns
+PASS  files that cannot tell the agent: map matched by method and training seed, with a warning: balanced stride accuracy 1.00 (pkl name only) / 1.00 (older absolute path); WARNING bare_name_test.npz: the code map of agent InfoGAILJax_saved.pkl from map_a.json was matched by method and training seed only (the files do not both carry agent_sh ...
+PASS  one pkl recorded before and after agent_sha1; disagreeing maps of two agents; another agent's map: an older and a new recording of one pkl: 0 warnings about different agents; maps of two agents with opposite mappings for a file that cannot tell its agent: refused; a file recorded with the map of another agent: 1 warning
+PASS  code maps: an empty map before a full one, a file that needs no map, two calibrations of one agent: an empty map listed before a full one: targets {'code0': 'stomp', 'code1': 'neutral'} (0 notes on unused maps); a JSON with only an empty map: "WARNING --code-map empty_only.json: not used; a map in it fits test_a.npz (its mapping is empty), whose codes have no st ..."; a file whose conditions all have targets, with disagreeing maps of two agents: {'code0': 'stomp', 'code1': 'neutral'}; two calibrations of one agent that disagree (first map used, notes): {'pkl name only': (True, 1), 'agent_sha1': (True, 1)}
+PASS  older calibration file whose pkl is on this machine: the map carries the pkl's sha1: map_codes.py --out into a new folder: written; the map names agent InfoGAILJax_saved.pkl with sha1 a7e7d3b4d4f6... (the pkl's: True); evaluate.py: an older and a new test file of the pkl get its targets [True, True], 0 warnings about a match by method and training seed only; rollout_eval.py: no warning, agent_match True
+PASS  render_rollout.py key.csv: relative inputs keep their path, two files of one name get their sha1: file column for runs/x.npz and more/x.npz given as relative paths: ['more/x.npz', 'runs/x.npz']; given as absolute paths: ['x.npz#494d50d28cd4', 'x.npz#909c26c6b5f9']
+PASS  no local paths in written files (privacy canary): 31 files written from a temp folder named after a marker (with spaces, quotes, brackets, punctuation and a non-ASCII letter) by make_test_rollouts, rollout_io.save_rollout (an older recording with local paths in every field, also as exception texts, repr and JSON), map_codes, evaluate (CSV, report, figures; with a missing --prompts file) and render_rollout (filmstrip, clips, key.csv), and 9 notes printed by evaluate: no marker, user name, home folder or local path
+PASS  local paths in exception texts, repr, JSON, unquoted text and user-name forms: cleaned up and found: 18 texts (a failed native load naming the module file, FileNotFoundError, repr, ascii(), a list, JSON with and without ASCII escapes, an unquoted path, a UNC path, a path that climbs to a parent folder, a POSIX home path after a colon, the user name after a tilde, in a file URI, URL-encoded, in an MSYS path, as the last part after a drive, after a drive letter without a separator and in a relative Users path): rollout_io.scrub_text leaves a marker or a path in 0, check_rollout_file misses 0, warns on a file with these texts whose drive letters were cut, and does not warn on the copy saved by rollout_io.save_rollout
+PASS  no local paths in the published test outputs and in this log: 80 files in test1-test4 and 64 log lines: no user name, home folder or local path
+64 checks, 0 failed; total test time 112 s

@@ -1,0 +1,43 @@
+{
+ "maps": [
+  {
+   "file": "edge_codes_calib.npz",
+   "method": "infogail_like",
+   "seed": 1000,
+   "train_seed": 3,
+   "agent_path": "InfoGAILJax_saved.pkl",
+   "agent_sha1": "a5f406917154652f22b1159d3afb0c2dc3598b2f",
+   "mapping": {
+    "code0": "stomp",
+    "code1": "neutral"
+   },
+   "margin": 1.027587764629339,
+   "stability": 1.0,
+   "median_stomp": {
+    "code0": 0.9993435264081322,
+    "code1": -0.028244238221206742
+   },
+   "n_strides": {
+    "code0": 29,
+    "code1": 22
+   },
+   "walk_success_rate": {
+    "code0": 1.0,
+    "code1": 1.0
+   },
+   "n_episodes": 2,
+   "vectors": {
+    "code0": [
+     1.0,
+     0.0
+    ],
+    "code1": [
+     0.0,
+     1.0
+    ]
+   },
+   "starts_hash": "2:b68c4cdc6f14",
+   "warnings": []
+  }
+ ]
+}

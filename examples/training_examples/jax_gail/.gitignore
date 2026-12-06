@@ -1,0 +1,4 @@
+# experiment.py writes these into the launch folder: the expert-data cache (about 60 MB) and, after a crash,
+# a traceback with local paths. Never commit them.
+expert_traj_custom_*.npz
+experiment_crash.log

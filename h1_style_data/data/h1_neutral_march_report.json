@@ -1,0 +1,141 @@
+{
+  "converter_version": "1.0",
+  "env": "UnitreeH1",
+  "env_kwargs": {},
+  "env_dt": 0.01,
+  "output_frequency": 100.0,
+  "extended_kinematics": true,
+  "model_joint_names": [
+    "root",
+    "hip_rotation_l",
+    "hip_adduction_l",
+    "hip_flexion_l",
+    "knee_angle_l",
+    "ankle_angle_l",
+    "hip_rotation_r",
+    "hip_adduction_r",
+    "hip_flexion_r",
+    "knee_angle_r",
+    "ankle_angle_r",
+    "back_bkz",
+    "l_arm_shy",
+    "l_arm_shx",
+    "l_arm_shz",
+    "left_elbow",
+    "r_arm_shy",
+    "r_arm_shx",
+    "r_arm_shz",
+    "right_elbow"
+  ],
+  "clips": [
+    {
+      "name": "100style_Neutral_FW_h1.npz",
+      "frames_in": 3559,
+      "frequency_in": 30.0,
+      "input_joint_order_differs_from_model": false,
+      "dropped_unknown_joints": [],
+      "root_quat_max_norm_error": 4.053002344850398e-08,
+      "root_quat_sign_flips_removed": 0,
+      "qvel_vs_finite_difference": {
+        "root_linear_rel_rms": 1.7163065941520994e-06,
+        "root_linear_rel_rms_if_body_frame": 1.3935076227313354,
+        "root_angular_rel_rms": 4.562122899398659e-07,
+        "root_angular_rel_rms_if_world_frame": 0.3305424443972385,
+        "root_linear_max_abs_err": 3.4570693969726562e-06,
+        "root_linear_worst_frame": 897,
+        "root_angular_max_abs_err": 2.290034026408705e-06,
+        "root_angular_worst_frame": 3008,
+        "joints_rel_rms": 2.94140989189381e-07,
+        "joints_max_abs_err": 1.7881393432617188e-06,
+        "joints_worst_frame": 133
+      },
+      "frames_out": 11861
+    },
+    {
+      "name": "100style_March_FW_h1.npz",
+      "frames_in": 3132,
+      "frequency_in": 30.0,
+      "input_joint_order_differs_from_model": false,
+      "dropped_unknown_joints": [],
+      "root_quat_max_norm_error": 4.006974840820021e-08,
+      "root_quat_sign_flips_removed": 0,
+      "qvel_vs_finite_difference": {
+        "root_linear_rel_rms": 1.9766871205432924e-06,
+        "root_linear_rel_rms_if_body_frame": 1.381442603595652,
+        "root_angular_rel_rms": 3.6920158471863945e-07,
+        "root_angular_rel_rms_if_world_frame": 0.3300019226615956,
+        "root_linear_max_abs_err": 3.546476364135742e-06,
+        "root_linear_worst_frame": 1099,
+        "root_angular_max_abs_err": 2.2804174935053823e-06,
+        "root_angular_worst_frame": 537,
+        "joints_rel_rms": 1.1757395064455297e-07,
+        "joints_max_abs_err": 1.7881393432617188e-06,
+        "joints_worst_frame": 236
+      },
+      "frames_out": 10437
+    }
+  ],
+  "joint_range_violations_before_clipping": [
+    {
+      "joint": "hip_rotation_l",
+      "range": [
+        -0.43,
+        0.43
+      ],
+      "min": -0.43000269008589925,
+      "max": 0.43000166376052973,
+      "frames_outside": 7,
+      "fraction_outside": 0.00031392950040362366,
+      "max_excess_rad": 2.6900858992595644e-06
+    },
+    {
+      "joint": "hip_rotation_r",
+      "range": [
+        -0.43,
+        0.43
+      ],
+      "min": -0.43000225809937054,
+      "max": 0.4300034652862134,
+      "frames_outside": 11,
+      "fraction_outside": 0.0004933177863485514,
+      "max_excess_rad": 3.465286213422125e-06
+    }
+  ],
+  "joint_range_violating_input_frames": 0,
+  "n_clips": 2,
+  "n_frames": 22298,
+  "split_points": [
+    0,
+    11861,
+    22298
+  ],
+  "is_complete": true,
+  "seconds": 7.12375020980835,
+  "root_height_min_max": [
+    1.0160905122756958,
+    1.0728086233139038
+  ],
+  "root_rotation_spread_deg": 358.9923799491673,
+  "output": "h1_neutral_march_100hz.npz",
+  "size_mb": 49.262939453125,
+  "reload_ok": true,
+  "inputs": [
+    "raw_30hz/100style_Neutral_FW_h1.npz",
+    "raw_30hz/100style_March_FW_h1.npz"
+  ],
+  "options": {
+    "inputs": [
+      "raw_30hz/100style_Neutral_FW_h1.npz",
+      "raw_30hz/100style_March_FW_h1.npz"
+    ],
+    "output": "h1_neutral_march_100hz.npz",
+    "env": "UnitreeH1",
+    "env_kwargs": "{}",
+    "no_extend": false,
+    "target_frequency": null,
+    "recompute_qvel": false,
+    "joint_range": "clip",
+    "no_qvel_check": false,
+    "report": "h1_neutral_march_report.json"
+  }
+}

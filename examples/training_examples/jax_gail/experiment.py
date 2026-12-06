@@ -1,5 +1,6 @@
 import os
 import sys
+import hashlib
 import jax
 import jax.numpy as jnp
 import wandb
@@ -9,9 +10,11 @@ from loco_mujoco.algorithms import GAILJax
 from loco_mujoco.utils.metrics import QuantityContainer
 from loco_mujoco.utils import MetricsHandler
 from loco_mujoco.trajectory import Trajectory
+from loco_mujoco.task_factories import CustomDatasetConf
 
 import hydra
 from hydra.core.hydra_config import HydraConfig
+from hydra.utils import to_absolute_path
 from omegaconf import DictConfig, OmegaConf, open_dict
 import traceback
 
@@ -36,8 +39,33 @@ def experiment(config: DictConfig):
         # get task factory
         factory = TaskFactory.get_factory_cls(config.experiment.task_factory.name)
 
+        # optional custom trajectory (made with make_locomujoco_traj.py). CustomDatasetConf needs a Trajectory
+        # object, so it cannot be written in conf.yaml; the yaml only holds the path.
+        factory_params = OmegaConf.to_container(config.experiment.task_factory.params, resolve=True)
+        custom_traj_path = OmegaConf.select(config, "experiment.custom_traj_path", default=None)
+        if custom_traj_path:
+            custom_traj_path = to_absolute_path(custom_traj_path)  # loading uses the absolute path
+            with open(custom_traj_path, "rb") as f:
+                custom_traj_sha1 = hashlib.sha1(f.read()).hexdigest()
+            # saved with the agent without local folders: the path inside the repository (root = three folders above
+            # this file's folder), or only the file name for a file outside it, plus the sha1 of the file
+            saved_traj_path = os.path.basename(custom_traj_path)
+            repo_root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
+            for root, path in ((os.path.abspath(repo_root), os.path.abspath(custom_traj_path)),
+                               (os.path.realpath(repo_root), os.path.realpath(custom_traj_path))):
+                if os.path.normcase(path).startswith(os.path.normcase(os.path.join(root, ""))):
+                    saved_traj_path = os.path.relpath(path, root).replace(os.sep, "/")
+                    break
+            with open_dict(config.experiment):
+                config.experiment.custom_traj_path = saved_traj_path
+                config.experiment.custom_traj_sha1 = custom_traj_sha1
+            factory_params.pop("default_dataset_conf", None)  # train on the custom data only
+            factory_params["custom_dataset_conf"] = CustomDatasetConf(traj=Trajectory.load(custom_traj_path))
+            # one cache file per trajectory content, so a changed trajectory never reuses an old expert dataset
+            expert_dataset_path = f"expert_traj_custom_{custom_traj_sha1[:12]}.npz"
+
         # create env
-        env = factory.make(**config.experiment.env_params, **config.experiment.task_factory.params)
+        env = factory.make(**config.experiment.env_params, **factory_params)
 
         # check if dataset file exists
         if not os.path.exists(expert_dataset_path):

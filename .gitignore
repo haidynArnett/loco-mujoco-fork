@@ -26,3 +26,5 @@ loco_mujoco/LOCOMUJOCO_VARIABLES.yaml
 **/video2images.sh
 **/expert_traj.npz
 .loco_mujoco_venv/
+**/expert_traj_custom_*.npz
+**/experiment_crash.log
