@@ -340,11 +340,14 @@ class InfoGAILJax(GAILJax):
                 idx = jax.random.randint(rng, shape=(batch_size,), minval=0, maxval=data.shape[0])
                 return data[idx]
 
+            # > 0: gradient penalty (WGAN-GP) with this weight instead of weight clipping
+            wgan_gp = float(getattr(config, "wgan_gp", 0.0) or 0.0)
+
             # UPDATE WGAN CRITIC
             def _update_discriminator(carry, unused):
                 disc_train_state, rng = carry
 
-                def _critic_loss(params, disc_train_state, inputs):
+                def _critic_loss(params, disc_train_state, inputs, gp_rng):
                     scores, updates = discriminator.apply({'params': params,
                                                            'run_stats': disc_train_state.run_stats},
                                                           inputs, mutable=["run_stats"])
@@ -352,22 +355,39 @@ class InfoGAILJax(GAILJax):
                     plcy_scores = scores[:config.disc_minibatch_size]
                     exp_scores = scores[config.disc_minibatch_size:]
                     loss = jnp.mean(plcy_scores) - jnp.mean(exp_scores)
+                    if wgan_gp > 0:
+                        # (|d D / d x| - 1)^2 at random mixes of a policy and an expert input
+                        n = config.disc_minibatch_size
+                        eps = jax.random.uniform(gp_rng, (n, 1))
+                        mix = eps * inputs[n:] + (1.0 - eps) * inputs[:n]
+
+                        def _score(x):
+                            s, _ = discriminator.apply({'params': params, 'run_stats': updates["run_stats"]},
+                                                       x[None], mutable=["run_stats"])
+                            return jnp.sum(s)
+                        grad_x = jax.vmap(jax.grad(_score))(mix)
+                        loss = loss + wgan_gp * jnp.mean((jnp.linalg.norm(grad_x, axis=-1) - 1.0) ** 2)
                     return loss, (disc_train_state, plcy_scores, exp_scores)
 
-                rng, _rng1, _rng2 = jax.random.split(rng, 3)
+                if wgan_gp > 0:
+                    rng, _rng1, _rng2, gp_rng = jax.random.split(rng, 4)
+                else:
+                    rng, _rng1, _rng2 = jax.random.split(rng, 3)
+                    gp_rng = None
                 plcy_input = _get_one_batch(flat_obs, config.disc_minibatch_size, _rng1)
                 demo_input = _get_one_batch(expert_dataset.observations, config.disc_minibatch_size, _rng2)
                 inputs = jnp.concatenate([plcy_input, demo_input], axis=0)
 
                 grad_fn = jax.value_and_grad(_critic_loss, has_aux=True)
                 (_, (disc_train_state, plcy_scores, exp_scores)), grads = grad_fn(
-                    disc_train_state.params, disc_train_state, inputs)
+                    disc_train_state.params, disc_train_state, inputs, gp_rng)
                 disc_train_state = disc_train_state.apply_gradients(grads=grads)
 
-                # Lipschitz constraint via weight clipping
-                clipped = jax.tree.map(lambda p: jnp.clip(p, -config.wgan_clip, config.wgan_clip),
-                                       disc_train_state.params)
-                disc_train_state = disc_train_state.replace(params=clipped)
+                if wgan_gp <= 0:
+                    # Lipschitz constraint via weight clipping
+                    clipped = jax.tree.map(lambda p: jnp.clip(p, -config.wgan_clip, config.wgan_clip),
+                                           disc_train_state.params)
+                    disc_train_state = disc_train_state.replace(params=clipped)
 
                 return (disc_train_state, rng), (jnp.mean(plcy_scores), jnp.mean(exp_scores))
 
