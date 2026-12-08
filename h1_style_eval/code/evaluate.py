@@ -1115,10 +1115,19 @@ def main(argv=None):
         ep_rows += rows
         st_rows += strides
         files_info.append(dict(file=os.path.basename(path), method=R['method'], seed=R['train_seed'],
-                               rollout_seed=R['seed'], K=R['K'], E=R['E'], T=R['T'], fps=R['fps']))
+                               rollout_seed=R['seed'], K=R['K'], E=R['E'], T=R['T'], fps=R['fps'],
+                               traj=R['traj_path'], traj_sha1=R['traj_sha1']))
         log(f'[file] {os.path.basename(path)}: {R["method"]} training seed {R["train_seed"]} (rollout seed '
             f'{R["seed"]}), K={R["K"]} E={R["E"]} T={R["T"]}, {sum(r["n_strides"] for r in rows)} strides, '
             f'{time.time() - t1:.1f} s')
+    # methods compared in one table must start from (and be trained on) the same trajectory file; the expert
+    # reference is built from the original file on purpose
+    trajs = {f['traj_sha1'] for f in files_info if f['method'] != 'expert' and f['traj_sha1']}
+    if len(trajs) > 1:
+        notes.append('WARNING the method files were recorded from different trajectory files (reset states and '
+                     'termination): ' + ', '.join(f'{f["file"]}: {f["traj"]} ({f["traj_sha1"][:12]})'
+                                                  for f in files_info if f['method'] != 'expert') +
+                     '. Train and record every method on the same file (rollout_eval.py --traj).')
     unused = sorted({str(m['source']) for m in maps if m['source'] != 'command line'} -
                     {str(m['source']) for m in maps if m.get('used')})
     for src in unused if unmapped else []:        # only matters when codes stayed without a style
