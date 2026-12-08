@@ -70,6 +70,7 @@ experiment:
   disc_reward_scale: 1.0     # scale of the WGAN critic score in the reward (0.1 in the original)
   reward_bias: 2.0           # constant added to the discriminator reward (survival bonus)
   wgan_clip: 0.01            # critic weights are clipped to [-wgan_clip, wgan_clip]
+  wgan_gp: 0.0               # > 0: gradient penalty (WGAN-GP) with this weight instead of weight clipping, e.g. 10
   posterior_lr: 1e-4
   n_post_epochs: 10          # posterior gradient steps per policy update
   post_minibatch_size: 2048
