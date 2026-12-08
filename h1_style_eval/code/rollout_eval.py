@@ -6,7 +6,8 @@ switched off on the env instance only. Run it in the Python environment that has
 
 What a run does
   * E parallel envs, one episode each, `--seconds` long (default 20 s = 2000 frames at 100 Hz).
-  * Every condition starts from the same E reset states (env e's start depends only on --seed and e).
+  * Every condition starts from the same E reset states (env e's start depends only on --seed, e and the trajectory
+    file, printed as [traj]).
   * Deterministic actions (mean of the Gaussian policy) unless --stochastic.
   * Observation normalisation frozen at the saved statistics (the fork's RunningMeanStd would otherwise update on
     every call). The policy of one env does not depend on the other envs in the batch.
@@ -14,9 +15,12 @@ What a run does
     'done' flag is recorded as env_done (information only).
   * fall = env absorbing flag (pelvis height outside the data range +-0.3 m) OR pelvis tilt > 30 deg OR a
     non-finite state. alive[t] is True until the first fall frame (that frame and all later ones are False).
-  * Same agent, --seed and --n_envs on the same machine give a bit-identical file. Another --n_envs gives the same
-    start states for the first envs but not bit-identical trajectories (rounding depends on the batch size), so
-    compare conditions within one file, not across files with different E.
+    The env's root-rotation termination is switched off here, so turning is never a fall (with the straightened
+    training file it would otherwise end an episode about 68 deg from +x).
+  * Same agent, --seed and --n_envs on the same machine give identical arrays (meta_json timings differ) on a CPU, or
+    on a GPU with XLA_FLAGS=--xla_gpu_deterministic_ops=true; without that flag two GPU recordings part after about
+    0.4 s. Another --n_envs gives the same start states for the first envs but not bit-identical trajectories
+    (rounding depends on the batch size), so compare conditions within one file, not across files with different E.
 
 Usage (python -X utf8 rollout_eval.py ...)
   --agent InfoGAILJax_saved.pkl --seed 0 --out infogail_s0.npz                    one condition per code
@@ -98,6 +102,27 @@ import rollout_io
 HERE = Path(__file__).resolve().parent
 DEFAULT_TRAJ = HERE.parent.parent / 'h1_style_data' / 'data' / 'h1_neutral_march_100hz.npz'
 STYLES = ('neutral', 'stomp', 'unknown')
+
+
+def training_traj(exp):
+    """Trajectory for reset states and termination when --traj is not given: the agent's own training file. Agents of
+    the current training patch save its repository-relative path and sha1; the file is looked up there and in
+    h1_style_data/data/, by sha1. Agents without a saved sha1 get DEFAULT_TRAJ, as before. A policy started from
+    another file's states would start in poses it never saw: the straightened file faces +x, the original one faces
+    every direction."""
+    stored, stored_sha1 = exp.get('custom_traj_path', None), exp.get('custom_traj_sha1', None)
+    if not stored_sha1:
+        return DEFAULT_TRAJ.resolve()
+    sha1 = str(stored_sha1).lower()
+    places = [HERE.parent.parent / str(stored)] if stored and not os.path.isabs(str(stored)) else []
+    places += sorted(DEFAULT_TRAJ.parent.glob('*.npz'))
+    for p in places:
+        if p.is_file() and rollout_io.sha1_file(p) == sha1:
+            return p.resolve()
+    raise FileNotFoundError(f'the agent was trained on {rollout_io.file_name(stored) or "a trajectory"} (sha1 '
+                            f'{sha1[:12]}), which is not in h1_style_data/data/: give that file with --traj')
+
+
 TILT_LIMIT_DEG = 30.0
 
 
@@ -193,6 +218,7 @@ class Agent:
     post_run_stats: object = None
     class_name: str = ''
     notes: list = field(default_factory=list)
+    traj_from: str = ''          # how the trajectory file was chosen (printed as [traj])
 
 
 def _native_class(algo, kind_guess, path):
@@ -361,6 +387,15 @@ def build_env(config, traj_path):
     env_params['headless'] = True
     factory_params.pop('default_dataset_conf', None)
     factory_params['custom_dataset_conf'] = CustomDatasetConf(traj=Trajectory.load(str(traj_path)))
+    # Falls are judged by pelvis height, tilt and non-finite states only. The handler's root-rotation rule is
+    # switched off: on the straightened file (orientation spread 37.7 deg) it would also end an episode about 68 deg
+    # from +x, and on the original file it never fires. Observations and actions do not change (no auto-reset).
+    tst = env_params.get('terminal_state_type', factory_params.get('terminal_state_type',
+                                                                   'RootPoseTrajTerminalStateHandler'))
+    if tst == 'RootPoseTrajTerminalStateHandler':
+        tsp = dict(env_params.pop('terminal_state_params', None) or factory_params.get('terminal_state_params') or {})
+        tsp['root_rot_margin_degrees'] = 360.0
+        factory_params['terminal_state_params'] = tsp
     return factory.make(**env_params, **factory_params)
 
 
@@ -696,8 +731,11 @@ def versions():
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--agent', required=True, help='saved agent .pkl')
-    ap.add_argument('--traj', default=str(DEFAULT_TRAJ),
-                    help='reference trajectory for reset states and termination (default: the style data file)')
+    ap.add_argument('--traj', default=None,
+                    help='reference trajectory for reset states and termination (default: the agent\'s own training '
+                         'file, found by the sha1 saved in the agent at its saved repository path or in '
+                         'h1_style_data/data/, an error if it is not there; agents saved without a sha1: '
+                         'h1_style_data/data/h1_neutral_march_100hz.npz)')
     ap.add_argument('--seed', type=int, default=0, help='start states (env e uses fold_in(key(seed), e))')
     ap.add_argument('--n_envs', '--n-envs', dest='n_envs', type=int, default=32)
     ap.add_argument('--seconds', type=float, default=20.0)
@@ -744,9 +782,19 @@ def setup(args):
     if args.train_seed_index is not None and not 0 <= args.train_seed_index < n_seeds:
         raise ValueError(f'--train_seed_index {args.train_seed_index}: the pkl holds {n_seeds} training seed(s)')
     agent = select_training_seed(agent, args.train_seed_index or 0)
-    traj = Path(args.traj).resolve()
+    traj = Path(args.traj).resolve() if args.traj else training_traj(agent.config.experiment)
     if not traj.is_file():
         raise FileNotFoundError(f'trajectory not found: {traj}')
+    if args.traj:
+        agent.traj_from = '--traj'
+    elif agent.config.experiment.get('custom_traj_sha1', None):
+        agent.traj_from = "the agent's training file"
+    else:
+        agent.traj_from = 'default: the agent stores no trajectory sha1'
+        agent.notes.append(f'the agent stores no trajectory sha1 (other training code, or an earlier patch): reset '
+                           f'states and termination come from {traj.name}. If it was trained on another file, give '
+                           f'that file with --traj (the straightened one: '
+                           f'../h1_style_data/data/h1_neutral_march_100hz_straight.npz)')
     env = build_env(agent.config, traj)
     info = env_info(env)
     in_dim = int(np.asarray(agent.run_stats['RunningMeanStd_0']['mean']).shape[-1])
@@ -774,7 +822,7 @@ def setup(args):
     info['agent_traj_sha1'] = str(stored_sha1 or '')
     if stored_sha1 and str(stored_sha1).lower() != traj_sha1:
         agent.notes.append(f'the agent was trained on {rollout_io.file_name(stored) or "another file"} (sha1 '
-                           f'{str(stored_sha1).lower()[:12]}), which differs from --traj {traj.name} (sha1 '
+                           f'{str(stored_sha1).lower()[:12]}), which differs from the trajectory used, {traj.name} (sha1 '
                            f'{traj_sha1[:12]})')
     if info['goal'] != 'NoGoal':
         agent.notes.append(f"goal_type {info['goal']}: the observation contains the reference clip, so the policy "
@@ -820,6 +868,7 @@ def main(argv=None):
           f"rollout seed {args.seed}  {args.agent}")
     print(f"[env]   {info['env']} goal={info['goal']} obs={info['obs_dim']} cond={cond_dim} act={info['act_dim']} "
           f"dt={info['dt']} horizon={info['horizon']}  clips {info['clip_lengths']} frames  build {info['build_s']} s")
+    print(f"[traj]  {traj.name} (sha1 {rollout_io.sha1_file(traj)[:12]}), {agent.traj_from}")
     for n in agent.notes:
         print('[note] ', n)
     if args.probe:
