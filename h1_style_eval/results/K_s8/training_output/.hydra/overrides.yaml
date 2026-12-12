@@ -1,0 +1,16 @@
+- experiment.custom_traj_path=../../../h1_style_data/data/h1_neutral_march_100hz_pinstraight.npz
+- +experiment.wgan_gp=10.0
+- +experiment.post_obs_ind=[14,17,18,19,22,23]
+- +experiment.post_window=15
+- +experiment.post_window_stride=10
+- +experiment.post_window_center=true
+- +experiment.post_mirror_perm=[3,4,5,0,1,2]
+- experiment.info_coef=2.5
+- +experiment.info_ramp_start=1300
+- +experiment.info_ramp_updates=700
+- experiment.total_timesteps=100e6
+- +experiment.wgan_gp_space=normalized
+- +experiment.wgan_gp_norm_ind=[0,14,15,16,17,18,19,20,21,22,23]
+- +experiment.disc_reward_center=true
+- +experiment.speed_reward_coef=5.0
+- +experiment.seed_offset=80

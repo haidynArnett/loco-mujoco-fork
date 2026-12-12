@@ -395,6 +395,9 @@ def build_env(config, traj_path):
     if tst == 'RootPoseTrajTerminalStateHandler':
         tsp = dict(env_params.pop('terminal_state_params', None) or factory_params.get('terminal_state_params') or {})
         tsp['root_rot_margin_degrees'] = 360.0
+        # Falls always use the reference pelvis-height rule (data range +-0.3 m, the handler default), also for an
+        # agent trained with a tighter root_height_margin, so the training-time margin never changes what a fall is.
+        tsp['root_height_margin'] = 0.3
         factory_params['terminal_state_params'] = tsp
     return factory.make(**env_params, **factory_params)
 

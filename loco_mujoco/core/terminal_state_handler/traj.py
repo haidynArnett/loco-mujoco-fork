@@ -220,6 +220,9 @@ class RootPoseTrajTerminalStateHandler(TerminalStateHandler):
         # compute centroid of the quaternions
         r = np_R.from_quat(norm_root_quats)
         centroid_quat = r.mean().as_quat()
+        # fix: the mean's sign is arbitrary; take the sign of the data (q and -q are the same rotation)
+        if np.dot(norm_root_quats.mean(axis=0), centroid_quat) < 0:
+            centroid_quat = -centroid_quat
 
         # Compute maximum deviation in angular distance
         dot_products = np.clip(np.einsum('ij,j->i', norm_root_quats,

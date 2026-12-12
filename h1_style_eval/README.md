@@ -18,6 +18,7 @@ way. All metrics come from joint positions; the policy's Q(c|s) and the discrimi
 | `prompts/text_eval.json` | Frozen language prompts: 4 training templates and 4 held-out paraphrases per style. |
 | `examples/` | Test outputs, `cond_file_example.json`, and `RESULTS_SANITY.md` (test results next to expected values). |
 | `fork_patches/gail_custom_traj.patch` | Lets the fork's GAIL example train on our file; already applied in this repository. |
+| `results/K_s8/` | Our best InfoGAIL K run (seed s8): agent, training output, scores, video, and all 24 seeds. |
 
 Two Python environments: the **fork environment** (JAX and the team fork) for `rollout_eval.py`, `map_codes.py` and
 `check_rollout_file.py`; a **metrics environment** (numpy, pandas, matplotlib, mujoco, imageio, pillow) for
@@ -46,7 +47,7 @@ python -X utf8 code/rollout_eval.py --agent $AGENT --train-seed $TS --seed 0 $MA
 # GAIL (retrained with goal_type NoGoal): one condition, no codes
 GAIL_AGENT=/path/to/GAILJax_saved.pkl
 python -X utf8 code/rollout_eval.py --agent $GAIL_AGENT --train-seed 0 --seed 0 --out runs/gail_t0.npz
-python -X utf8 code/check_rollout_file.py runs/*.npz --traj ../h1_style_data/data/h1_neutral_march_100hz_straight.npz
+python -X utf8 code/check_rollout_file.py runs/*.npz --traj ../h1_style_data/data/h1_neutral_march_100hz_pinstraight.npz
 
 # 2. score (metrics environment): the expert row, GAIL and every InfoGAIL file in one table
 python -X utf8 code/evaluate.py reference/expert_rollouts_20s.npz runs/gail_t*.npz runs/infogail_t*.npz --out results
@@ -66,7 +67,8 @@ python -X utf8 code/render_rollout.py runs/gail_t0.npz runs/$NAME.npz@$A,$B --ou
 
 Strides count from 2 s on, up to 0.5 s before a fall. `stomp_score` of a stride: 0 = typical Neutral, 1 = typical
 March (knee lift, hip flexion, foot clearance); above 0.5 counts as March. A fall is env termination (pelvis
-height), a pelvis tilt over 30° or an invalid state. CIs: 95% bootstrap over episodes.
+height outside the data range ±0.3 m, for every agent), a pelvis tilt over 30° or an
+invalid state. CIs: 95% bootstrap over episodes.
 
 | | Metric | Measures |
 |---|---|---|
@@ -82,7 +84,7 @@ height), a pelvis tilt over 30° or an invalid state. CIs: 95% bootstrap over ep
 ## Training the other methods
 
 - **GAIL:** in `examples/training_examples/jax_gail/`, train with
-  `experiment.custom_traj_path=../../../h1_style_data/data/h1_neutral_march_100hz_straight.npz experiment.env_params.goal_type=NoGoal`
+  `experiment.custom_traj_path=../../../h1_style_data/data/h1_neutral_march_100hz_pinstraight.npz experiment.env_params.goal_type=NoGoal`
   and everything else as in the InfoGAIL run, with `n_seeds: 3` in one job (separate jobs get the same seed).
 - **Language policy:** its input must be the 49-dim NoGoal observation followed by the text vector. Give the 16 texts
   of `prompts/text_eval.json`, each with its `vector`, as a `--cond_file` (format: `examples/cond_file_example.json`).

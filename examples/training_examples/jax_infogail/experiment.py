@@ -94,7 +94,10 @@ def experiment(config: DictConfig):
         train_fn = jax.jit(jax.vmap(train_fn)) if config.experiment.n_seeds > 1 else jax.jit(train_fn)
 
         # get rng keys and run training
-        rngs = [jax.random.PRNGKey(i) for i in range(config.experiment.n_seeds+1)]  # create rngs from seed
+        # experiment.seed_offset=k shifts the training seeds (with conf.yaml: +experiment.seed_offset=k; default 0: unchanged)
+        seed_offset = int(getattr(config.experiment, "seed_offset", 0) or 0)
+        print("training seed keys from", seed_offset + 1)
+        rngs = [jax.random.PRNGKey(seed_offset + i) for i in range(config.experiment.n_seeds+1)]  # create rngs from seed
         rng, _rng = rngs[0], jnp.squeeze(jnp.vstack(rngs[1:]))
         out = train_fn(_rng)
 
@@ -113,6 +116,15 @@ def experiment(config: DictConfig):
             # calculate mean across seeds
             training_metrics = jax.tree.map(lambda x: jnp.mean(jnp.atleast_2d(x), axis=0), training_metrics)
             validation_metrics = jax.tree.map(lambda x: jnp.mean(jnp.atleast_2d(x), axis=0), validation_metrics)
+            # per-update training metrics, saved next to the agent
+            import numpy as _np
+            try:
+                _m = {f.name: getattr(training_metrics, f.name) for f in fields(training_metrics)}
+            except TypeError:
+                _m = training_metrics._asdict()
+            _np.savez(os.path.join(result_dir, "training_metrics.npz"),
+                      **{k: _np.asarray(v) for k, v in _m.items() if hasattr(v, "shape")})
+            print("saved training_metrics.npz:", sorted(k for k, v in _m.items() if hasattr(v, "shape")))
 
             for i in range(len(training_metrics.mean_episode_return)):
                 run.log({"Mean Episode Return": training_metrics.mean_episode_return[i],
