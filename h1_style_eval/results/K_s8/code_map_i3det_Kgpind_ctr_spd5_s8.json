@@ -1,0 +1,44 @@
+{
+ "note": "code-to-style maps from calibration runs (map_codes.py)",
+ "maps": [
+  {
+   "file": "calib_i3det_Kgpind_ctr_spd5_s8.npz",
+   "method": "InfoGAIL-K-v3-gpind-center-speed5-det",
+   "seed": 1000,
+   "train_seed": 8,
+   "agent_path": "InfoGAILJax_saved.pkl",
+   "agent_sha1": "cff9fca8cdfee8d575426fb2c6b75171c3865dc8",
+   "mapping": {
+    "code1": "stomp",
+    "code0": "neutral"
+   },
+   "margin": 1.0900601817817022,
+   "stability": 1.0,
+   "median_stomp": {
+    "code0": -0.08646287575866281,
+    "code1": 1.0035973060230394
+   },
+   "n_strides": {
+    "code0": 383,
+    "code1": 508
+   },
+   "walk_success_rate": {
+    "code0": 1.0,
+    "code1": 0.96875
+   },
+   "n_episodes": 32,
+   "vectors": {
+    "code0": [
+     1.0,
+     0.0
+    ],
+    "code1": [
+     0.0,
+     1.0
+    ]
+   },
+   "starts_hash": "32:23a8bf2b7988",
+   "warnings": []
+  }
+ ]
+}

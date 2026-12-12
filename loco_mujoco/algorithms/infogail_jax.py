@@ -23,6 +23,10 @@ class InfoGailSummaryMetrics(GailSummaryMetrics):
     posterior_loss: float = 0.0
     posterior_accuracy: float = 0.0
     mean_log_posterior: float = 0.0
+    mean_speed_reward: float = 0.0
+    mean_smoothed_speed: float = 0.0
+    mean_lift_reward: float = 0.0
+    mean_lift_level: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -158,6 +162,410 @@ class InfoGAILJax(GAILJax):
         obs_dim = env.info.observation_space.shape[0]
         n_codes = config.n_codes
 
+        # optional warm-up of the info reward: weight 0 before update info_ramp_start, then a linear ramp to
+        # info_coef over info_ramp_updates updates (default: info_coef from the start)
+        ramp_start = getattr(config, "info_ramp_start", None)
+        ramp_len = float(getattr(config, "info_ramp_updates", 1) or 1)
+        if ramp_start is not None:
+            print("info reward: weight 0 before update", ramp_start, "then a ramp over", ramp_len, "updates")
+
+        def _info_weight(step):
+            if ramp_start is None:
+                return config.info_coef
+            update = step // (config.num_minibatches * config.update_epochs)
+            return config.info_coef * jnp.clip((update - ramp_start) / ramp_len, 0.0, 1.0)
+
+        # optional subset of the observation for the posterior Q(c|s) (default: all of it)
+        post_ind = getattr(config, "post_obs_ind", None)
+        post_ind = None if post_ind is None else np.asarray(list(post_ind), dtype=np.int32)
+        if post_ind is not None:
+            assert post_ind.min() >= 0 and post_ind.max() < obs_dim, "post_obs_ind outside the observation"
+            print("posterior input: observation dims", post_ind.tolist())
+        post_dim = obs_dim if post_ind is None else len(post_ind)
+
+        def _post_in(x):
+            return x if post_ind is None else x[..., post_ind]
+
+        # optional window for the posterior: N frames, S steps apart, of the selected features (Q(c|tau) on a short
+        # stretch of trajectory); with post_window_center the mean of each feature over the window is subtracted
+        win_n = int(getattr(config, "post_window", 1) or 1)
+        win_s = int(getattr(config, "post_window_stride", 1) or 1)
+        win_center = bool(getattr(config, "post_window_center", False))
+        win_len = (win_n - 1) * win_s + 1
+        feat_dim = post_dim
+        if win_n > 1:
+            post_dim = win_n * feat_dim
+            print("posterior window:", win_n, "frames,", win_s, "steps apart, centred:", win_center)
+        # optional left/right mirror of the selected features, used to augment the posterior batch
+        mirror_perm = getattr(config, "post_mirror_perm", None)
+        mirror_perm = None if mirror_perm is None else np.asarray(list(mirror_perm), dtype=np.int32)
+        if mirror_perm is not None:
+            assert sorted(mirror_perm.tolist()) == list(range(feat_dim)), "post_mirror_perm is not a permutation"
+            print("posterior mirror permutation:", mirror_perm.tolist())
+        # optional amplitude-only posterior input, default off (post_window_amp = false): with a posterior window, the
+        # posterior network sees only each selected feature's RMS and range (max - min) over the window, not the
+        # window itself. The window is still cut (centred, noised, mirrored) as above; only the network input changes,
+        # so Q can separate codes by how far each joint moves, not by timing or waveform shape. No labels are used.
+        win_amp = bool(getattr(config, "post_window_amp", False))
+        q_net_dim = post_dim
+        if win_amp:
+            assert win_n > 1, "post_window_amp needs a posterior window (post_window > 1)"
+            q_net_dim = 2 * feat_dim
+            print("posterior input: amplitude only, RMS and range of each feature over the window ->", q_net_dim,
+                  "inputs")
+        # optional weaker-side amplitude, default off (post_window_amp_legmin = false): each amplitude is replaced by the
+        # minimum over the feature and its mirror partner, so the posterior sees only the weaker leg's swing
+        amp_legmin = bool(getattr(config, "post_window_amp_legmin", False))
+        if amp_legmin:
+            assert win_amp and mirror_perm is not None, \
+                "post_window_amp_legmin needs post_window_amp and post_mirror_perm"
+            print("posterior input: weaker side only, each amplitude is the minimum over the feature and its mirror "
+                  "partner", mirror_perm.tolist())
+        # optional clip of the amplitude input to the expert's typical range, default off (post_window_amp_clip = 0):
+        # each amplitude the posterior network sees is clipped to the [q, 1 - q] quantiles of the same amplitude over
+        # all expert windows (cut like the policy's windows inside one clip, mirrored copies added when
+        # post_mirror_perm is set, weaker side taken when post_window_amp_legmin is on; both styles pooled, no labels).
+        # A code then cannot look more like the small-swing code to Q by moving less than the expert's lower quantile,
+        # nor more like the big-swing code by moving more than the upper quantile.
+        amp_clip = float(getattr(config, "post_window_amp_clip", 0.0) or 0.0)
+        if amp_clip > 0:
+            assert win_amp and 0.0 < amp_clip < 0.5, "post_window_amp_clip needs post_window_amp and 0 < q < 0.5"
+            ce_obs = np.asarray(expert_dataset.observations, dtype=np.float64).reshape((-1, obs_dim))
+            ce_next = np.asarray(expert_dataset.next_observations, dtype=np.float64).reshape((-1, obs_dim))
+            ce_ends = np.flatnonzero(np.r_[np.any(ce_next[:-1] != ce_obs[1:], axis=-1), True])
+            ce_wins, ce_start = [], 0
+            for ce_end in ce_ends:
+                # the clip's states: its observations plus the next observation of its last transition
+                ce_clip = _post_in(np.concatenate([ce_obs[ce_start:ce_end + 1], ce_next[ce_end:ce_end + 1]], axis=0))
+                n_win = ce_clip.shape[0] - win_len + 1
+                if n_win > 0:
+                    w = ce_clip[np.arange(n_win)[:, None] + win_s * np.arange(win_n)[None, :]]   # (n_win, win_n, feat)
+                    if win_center:
+                        w = w - np.mean(w, axis=1, keepdims=True)
+                    ce_wins.append(w)
+                ce_start = ce_end + 1
+            assert ce_wins, "post_window_amp_clip: no expert clip is long enough for one posterior window"
+            ce_wins = np.concatenate(ce_wins, axis=0)
+            if mirror_perm is not None:
+                ce_wins = np.concatenate([ce_wins, ce_wins[..., mirror_perm]], axis=0)
+            ce_rms = np.sqrt(np.mean(np.square(ce_wins), axis=1))
+            ce_rng = np.max(ce_wins, axis=1) - np.min(ce_wins, axis=1)
+            if amp_legmin:
+                ce_rms = np.minimum(ce_rms, ce_rms[:, mirror_perm])
+                ce_rng = np.minimum(ce_rng, ce_rng[:, mirror_perm])
+            ce_amp = np.concatenate([ce_rms, ce_rng], axis=1)
+            # numpy constants: this setup code already runs under jit, so jnp.asarray would make them tracers
+            amp_lo = np.quantile(ce_amp, amp_clip, axis=0).astype(np.float32)
+            amp_hi = np.quantile(ce_amp, 1.0 - amp_clip, axis=0).astype(np.float32)
+            print("posterior input: amplitudes clipped to the expert's", amp_clip, "and", 1.0 - amp_clip,
+                  "quantiles |", ce_amp.shape[0], "expert windows | low", np.round(amp_lo, 4).tolist(), "| high",
+                  np.round(amp_hi, 4).tolist())
+
+        def _q_net_in(x):
+            # (..., post_dim) window vector -> the posterior network's input; unchanged unless post_window_amp
+            if not win_amp:
+                return x
+            w = x.reshape(x.shape[:-1] + (win_n, feat_dim))
+            rms = jnp.sqrt(jnp.mean(jnp.square(w), axis=-2))
+            rng_w = jnp.max(w, axis=-2) - jnp.min(w, axis=-2)
+            if amp_legmin:
+                rms = jnp.minimum(rms, rms[..., mirror_perm])
+                rng_w = jnp.minimum(rng_w, rng_w[..., mirror_perm])
+            amp = jnp.concatenate([rms, rng_w], axis=-1)
+            if amp_clip > 0:
+                amp = jnp.clip(amp, amp_lo, amp_hi)
+            return amp
+        # optional Gaussian noise on the posterior input in the posterior update, default off (post_input_noise = 0):
+        # each selected feature gets noise of sd = post_input_noise x that feature's sd over all expert observations
+        # (both styles pooled, no labels). Q then cannot separate codes whose states differ by much less than the
+        # noise, so the info reward keeps paying for clearer differences instead of saturating. The info reward
+        # itself still evaluates Q on the clean features.
+        # With a posterior window (post_window > 1) every window element (frame j, feature f) gets its own sd: the sd
+        # of that element over all expert windows, cut like the policy's windows (win_n frames win_s control steps
+        # apart, centred when post_window_center is on) inside one clip. As for the windowed critic, a clip ends where
+        # a transition's next observation is not the next transition's observation; windows that would cross a clip
+        # end are skipped. Clip ends only cut the windows; both styles are pooled and no labels are used.
+        post_noise = float(getattr(config, "post_input_noise", 0.0) or 0.0)
+        if post_noise > 0 and win_n == 1:
+            e_feat = _post_in(np.asarray(expert_dataset.observations, dtype=np.float64).reshape((-1, obs_dim)))
+            # a numpy constant: this setup code already runs under jit, so jnp.asarray would make it a tracer
+            post_noise_sd = (post_noise * e_feat.std(axis=0)).astype(np.float32)
+            print("posterior input noise:", post_noise, "x expert sd -> noise sd per feature",
+                  np.round(post_noise_sd, 4).tolist())
+        elif post_noise > 0:
+            pe_obs = np.asarray(expert_dataset.observations, dtype=np.float64).reshape((-1, obs_dim))
+            pe_next = np.asarray(expert_dataset.next_observations, dtype=np.float64).reshape((-1, obs_dim))
+            pe_ends = np.flatnonzero(np.r_[np.any(pe_next[:-1] != pe_obs[1:], axis=-1), True])
+            pe_wins, pe_start = [], 0
+            for pe_end in pe_ends:
+                # the clip's states: its observations plus the next observation of its last transition
+                clip = _post_in(np.concatenate([pe_obs[pe_start:pe_end + 1], pe_next[pe_end:pe_end + 1]], axis=0))
+                n_win = clip.shape[0] - win_len + 1
+                if n_win > 0:
+                    w = clip[np.arange(n_win)[:, None] + win_s * np.arange(win_n)[None, :]]   # (n_win, win_n, feat)
+                    if win_center:
+                        w = w - np.mean(w, axis=1, keepdims=True)
+                    pe_wins.append(w.reshape((n_win, win_n * feat_dim)))
+                pe_start = pe_end + 1
+            assert pe_wins, "post_input_noise: no expert clip is long enough for one posterior window"
+            pe_wins = np.concatenate(pe_wins, axis=0)
+            # a numpy constant (see above); shape (win_n * feat_dim,), the layout of _q_window's output
+            post_noise_sd = (post_noise * pe_wins.std(axis=0)).astype(np.float32)
+            print("posterior input noise:", post_noise, "x expert window sd |", len(pe_ends), "expert clips,",
+                  pe_wins.shape[0], "expert windows | noise sd per window element (frame x feature)",
+                  np.round(post_noise_sd.reshape((win_n, feat_dim)), 4).tolist())
+
+        # optional second WGAN critic on the posterior window, default off (wcrit_coef = 0). It scores the window Q
+        # sees (post_window frames of the post_obs_ind features, post_window_stride control steps apart, centred when
+        # post_window_center is on; never the amplitude transform) against expert windows cut the same way inside each
+        # clip (both styles pooled, no labels); with post_mirror_perm every training batch is also mirrored left/right.
+        # Frame by frame, a March-timed cycle with too little lift, a one-legged march or short quick steps can look
+        # expert-like; over a window they do not. Its score, centred over the batch's real windows, is added to the
+        # reward with weight wcrit_coef (ramped like the info reward when wcrit_ramp_start is set). It has its own
+        # parameters and optimiser state (disc_tx settings) and is not saved with the agent.
+        wc_coef = float(getattr(config, "wcrit_coef", 0.0) or 0.0)
+        wc_on = wc_coef > 0
+        if wc_on:
+            assert win_n > 1, "wcrit_coef needs a posterior window (post_window > 1)"
+            wc_gp = float(getattr(config, "wgan_gp", 0.0) or 0.0)
+            assert wc_gp > 0, "wcrit_coef needs the gradient penalty (wgan_gp > 0)"
+            wc_ramp_start = getattr(config, "wcrit_ramp_start", None)
+            wc_ramp_len = float(getattr(config, "wcrit_ramp_updates", 1) or 1)
+            we_obs = np.asarray(expert_dataset.observations, dtype=np.float32).reshape((-1, obs_dim))
+            we_next = np.asarray(expert_dataset.next_observations, dtype=np.float32).reshape((-1, obs_dim))
+            we_ends = np.flatnonzero(np.r_[np.any(we_next[:-1] != we_obs[1:], axis=-1), True])
+            we_wins, we_start = [], 0
+            for we_end in we_ends:
+                # the clip's states: its observations plus the next observation of its last transition
+                clip = _post_in(np.concatenate([we_obs[we_start:we_end + 1], we_next[we_end:we_end + 1]], axis=0))
+                n_win = clip.shape[0] - win_len + 1
+                if n_win > 0:
+                    w = clip[np.arange(n_win)[:, None] + win_s * np.arange(win_n)[None, :]]   # (n_win, win_n, feat)
+                    if win_center:
+                        w = w - np.mean(w, axis=1, keepdims=True)
+                    we_wins.append(w.reshape((n_win, win_n * feat_dim)))
+                we_start = we_end + 1
+            assert we_wins, "wcrit_coef: no expert clip is long enough for one posterior window"
+            we_wins = np.concatenate(we_wins, axis=0).astype(np.float32)
+            print("== window critic: weight", wc_coef, "| ramp", "none" if wc_ramp_start is None else
+                  f"from update {wc_ramp_start} over {wc_ramp_len} updates", "|", len(we_ends), "expert clips,",
+                  we_wins.shape[0], "expert windows of", we_wins.shape[1], "dims | mirrored:", mirror_perm is not None)
+            wc_exp_win = jnp.asarray(we_wins)
+
+            def _wc_weight(step):
+                if wc_ramp_start is None:
+                    return wc_coef
+                update = step // (config.num_minibatches * config.update_epochs)
+                return wc_coef * jnp.clip((update - wc_ramp_start) / wc_ramp_len, 0.0, 1.0)
+
+            def _wc_mirror(x):
+                return x.reshape((-1, win_n, feat_dim))[..., mirror_perm].reshape(x.shape)
+
+            def _wc_log(u, w, p, e, sd, real):
+                u = int(np.asarray(u).ravel()[0])
+                if u < 3 or u % 50 == 0:
+                    print(f"== window critic: update {u} | weight {float(np.mean(w)):.3f} | score policy "
+                          f"{float(np.mean(p)):.3f} expert {float(np.mean(e)):.3f} | reward sd {float(np.mean(sd)):.3f}"
+                          f" | real windows {float(np.mean(real)):.3f}", flush=True)
+
+        # optional left/right mirror-symmetry loss on the policy (Yu, Turk & Liu 2018), default off (sym_coef = 0).
+        # The PPO loss gets sym_coef * mean over batch and action dims of (mu(s) - M_a(mu(M_o(s))))^2: mu = the mean of
+        # the action distribution, M_o / M_a = signed permutations mirroring the env observation (sym_obs_perm /
+        # sym_obs_sign over the obs dims before the latent code is appended; the code dims stay as they are) and the
+        # action (sym_act_perm / sym_act_sign), mirrored[i] = sign[i] * x[perm[i]]. The gradient flows through both
+        # policy passes, as in Yu et al. No random numbers and no new state, so nothing saved with the agent changes.
+        # Normalisation: the network's RunningMeanStd layer merges every batch it sees into the stored statistics
+        # BEFORE normalising, so the PPO loss normalises each minibatch with (stored stats + that minibatch); the
+        # merged statistics come back in the pass's run_stats updates, which the PPO loss discards (only rollouts store
+        # them). A plain second pass on the mirrored minibatch would be normalised with other statistics (merged with
+        # the mirrored batch). Instead the mirrored pass runs the same network with its RunningMeanStd call intercepted
+        # (flax intercept_methods) and replaced by (x - mean) / sqrt(var + 1e-8) with exactly the mean and var the
+        # original pass used. That pass gets run_stats immutable: flax would raise if the interception ever missed,
+        # and the stored statistics are never written.
+        sym_coef = float(getattr(config, "sym_coef", 0.0) or 0.0)
+        assert sym_coef >= 0.0, f"sym_coef must be >= 0, got {sym_coef}"
+        sym_on = sym_coef > 0
+        if sym_on:
+            from flax.linen import intercept_methods as _flax_intercept_methods
+            from loco_mujoco.algorithms.common.networks import RunningMeanStd
+            sym_act_dim = int(env.info.action_space.shape[0])
+            assert sym_act_dim == int(network.action_dim), "symmetry loss: env and policy action dims differ"
+            sym_log_every = int(getattr(config, "sym_log_every", 50) or 50)
+            assert sym_log_every >= 1, "sym_log_every must be >= 1"
+
+            def _sym_map(what, n):
+                # config lists -> (perm, sign) with mirrored[i] = sign[i] * x[perm[i]], checked
+                perm, sign = getattr(config, f"sym_{what}_perm", None), getattr(config, f"sym_{what}_sign", None)
+                assert perm is not None and sign is not None, f"sym_coef > 0 needs sym_{what}_perm and sym_{what}_sign"
+                perm, sign = np.asarray(list(perm)), np.asarray(list(sign), dtype=np.float64)
+                assert perm.shape == (n,) and sign.shape == (n,), \
+                    f"sym_{what}_perm / sym_{what}_sign have {perm.size} / {sign.size} entries, the {what} has {n} dims"
+                assert np.issubdtype(perm.dtype, np.integer) and sorted(perm.tolist()) == list(range(n)), \
+                    f"sym_{what}_perm is not a permutation of 0..{n - 1}"
+                assert np.all(np.abs(sign) == 1.0), f"sym_{what}_sign must hold only +1 and -1"
+                bad = np.flatnonzero((perm[perm] != np.arange(n)) | (sign * sign[perm] != 1.0))
+                assert bad.size == 0, f"the sym_{what} map applied twice is not the identity at dims {bad.tolist()}"
+                x = np.random.default_rng(0).normal(size=n)
+                assert np.array_equal(sign * (sign * x[perm])[perm], x), f"the sym_{what} map applied twice != identity"
+                return perm.astype(np.int32), sign.astype(np.float32)
+
+            sym_obs_perm, sym_obs_sign = _sym_map("obs", obs_dim)
+            sym_act_perm, sym_act_sign = _sym_map("act", sym_act_dim)
+
+            sym_pairs = [[[i, int(j)] for i, j in enumerate(p) if i < j] for p in (sym_obs_perm, sym_act_perm)]
+            sym_neg = [np.flatnonzero(s < 0).tolist() for s in (sym_obs_sign, sym_act_sign)]
+            print(f"== symmetry loss: coef {sym_coef}, env obs dims {obs_dim}, action dims {sym_act_dim}, swapped "
+                  f"pairs obs {len(sym_pairs[0])} action {len(sym_pairs[1])}, negated dims obs {len(sym_neg[0])} "
+                  f"action {len(sym_neg[1])} | obs pairs {sym_pairs[0]} negated {sym_neg[0]} | action pairs "
+                  f"{sym_pairs[1]} negated {sym_neg[1]} | log every {sym_log_every} updates", flush=True)
+
+            def _sym_loss(params, obs_aug, pi, run_upd):
+                # obs_aug: the minibatch's policy inputs (env obs + one-hot code); pi: the policy on them; run_upd: the
+                # run_stats updates of that pass = the statistics it normalised with
+                obs_m = jnp.concatenate([sym_obs_sign * obs_aug[..., sym_obs_perm], obs_aug[..., obs_dim:]], axis=-1)
+                assert list(run_upd["run_stats"].keys()) == ["RunningMeanStd_0"], list(run_upd["run_stats"].keys())
+                norm = run_upd["run_stats"]["RunningMeanStd_0"]
+                hits = []
+
+                def _fixed_norm(next_fun, args, kwargs, context):
+                    if isinstance(context.module, RunningMeanStd) and context.method_name == "__call__":
+                        hits.append(context.module.name)
+                        x = jnp.atleast_2d(args[0])   # as RunningMeanStd.__call__, minus the statistics update
+                        return jnp.squeeze((x - norm["mean"]) / jnp.sqrt(norm["var"] + 1e-8))
+                    return next_fun(*args, **kwargs)
+
+                with _flax_intercept_methods(_fixed_norm):
+                    pi_m, _ = network.apply({'params': params, 'run_stats': run_upd["run_stats"]}, obs_m)
+                assert len(hits) == 1, f"symmetry loss: expected one RunningMeanStd call in the policy, got {hits}"
+                mu_back = sym_act_sign * pi_m.mean()[..., sym_act_perm]   # mirrored state's mean action, mirrored back
+                return jnp.mean(jnp.square(pi.mean() - mu_back))
+
+            def _sym_log(u, sym_l, act_l, val_l, ent):
+                u = int(np.asarray(u).ravel()[0])
+                if u < 3 or u % sym_log_every == 0:
+                    print(f"== symmetry: update {u} | coef {sym_coef} | sym loss {float(np.mean(sym_l)):.6g} | actor "
+                          f"loss {float(np.mean(act_l)):.6g} | value loss {float(np.mean(val_l)):.6g} | entropy "
+                          f"{float(np.mean(ent)):.6g}", flush=True)
+
+        # optional centring of the critic score in the reward, default off: the reward then uses D(s) minus its mean
+        # over the current rollout batch, so the per-step survival bonus is reward_bias alone instead of reward_bias
+        # plus the critic's arbitrary WGAN level. Differences between states, and the critic itself, are unchanged.
+        disc_center = bool(getattr(config, "disc_reward_center", False))
+        if disc_center:
+            print("critic reward centring: on (batch mean of the critic score subtracted in the reward)")
+
+        # optional windowed critic, default off (disc_window = 1): the critic scores disc_window frames spaced
+        # disc_window_stride control steps apart, the last one being the state after the step. Expert windows are cut
+        # inside one clip; a clip ends where a transition's next observation is not the next transition's observation.
+        dwin_n = int(getattr(config, "disc_window", 1) or 1)
+        dwin_s = int(getattr(config, "disc_window_stride", 1) or 1)
+        dwin_on = dwin_n > 1
+        dwin_len = (dwin_n - 1) * dwin_s + 1   # control steps spanned by one window, both ends included
+        disc_dim = dwin_n * obs_dim
+        if dwin_on:
+            e_obs = np.asarray(expert_dataset.observations, dtype=np.float32).reshape((-1, obs_dim))
+            e_next = np.asarray(expert_dataset.next_observations, dtype=np.float32).reshape((-1, obs_dim))
+            ends = np.flatnonzero(np.r_[np.any(e_next[:-1] != e_obs[1:], axis=-1), True])
+            wins, start = [], 0
+            for end in ends:
+                frames = np.concatenate([e_obs[start:end + 1], e_next[end:end + 1]], axis=0)
+                n_win = frames.shape[0] - dwin_len + 1
+                if n_win > 0:
+                    idx = np.arange(n_win)[:, None] + dwin_s * np.arange(dwin_n)[None, :]
+                    wins.append(frames[idx].reshape((n_win, disc_dim)))
+                start = end + 1
+            exp_win = jnp.asarray(np.concatenate(wins, axis=0))
+            print("critic window:", dwin_n, "frames,", dwin_s, "control steps apart |", len(ends), "expert clips,",
+                  exp_win.shape[0], "expert windows of", disc_dim, "dims")
+
+        # optional surrogate speed reward (reward augmentation, InfoGAIL Sec. 3.2), default off:
+        # speed_reward_coef * exp(-((v_bar - target) / sigma)^2), v_bar = pelvis velocity along the pelvis heading,
+        # smoothed per episode (exponential moving average, time constant speed_reward_tau seconds). The target
+        # defaults to the mean forward speed of all expert observations (both styles together, no labels).
+        speed_coef = float(getattr(config, "speed_reward_coef", 0.0) or 0.0)
+        speed_on = speed_coef > 0
+        if speed_on:
+            sp_quat = [int(i) for i in getattr(config, "speed_reward_quat_ind", [1, 2, 3, 4])]
+            sp_vel = [int(i) for i in getattr(config, "speed_reward_vel_ind", [24, 25])]
+            assert len(sp_quat) == 4 and len(sp_vel) == 2 and max(sp_quat + sp_vel) < obs_dim, \
+                "speed_reward_quat_ind / speed_reward_vel_ind do not fit the observation"
+
+        def _yaw(obs, xp=jnp):
+            qw, qx, qy, qz = (obs[..., i] for i in sp_quat)
+            return xp.arctan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy ** 2 + qz ** 2))
+
+        def _fwd_speed(obs, xp=jnp):
+            yaw = _yaw(obs, xp)
+            return obs[..., sp_vel[0]] * xp.cos(yaw) + obs[..., sp_vel[1]] * xp.sin(yaw)
+
+        if speed_on:
+            exp_obs = np.asarray(expert_dataset.observations, dtype=np.float64).reshape((-1, obs_dim))
+            exp_v = _fwd_speed(exp_obs, np)
+            exp_yaw = _yaw(exp_obs, np)
+            exp_side = -exp_obs[:, sp_vel[0]] * np.sin(exp_yaw) + exp_obs[:, sp_vel[1]] * np.cos(exp_yaw)
+            sp_target = getattr(config, "speed_reward_target", None)
+            sp_target = float(np.mean(exp_v)) if sp_target is None else float(sp_target)
+            sp_sigma = float(getattr(config, "speed_reward_sigma", 0.2))
+            sp_tau = float(getattr(config, "speed_reward_tau", 1.0))
+            try:
+                ctrl_dt = float(env.dt)
+            except Exception:
+                ctrl_dt = float(env.info.dt)
+            sp_alpha = 1.0 - float(np.exp(-ctrl_dt / sp_tau))
+            print("speed reward: coef", speed_coef, "| target", round(sp_target, 4), "m/s | sigma", sp_sigma,
+                  "| tau", sp_tau, "s, control dt", ctrl_dt, "-> alpha", round(sp_alpha, 5),
+                  "| quaternion obs", sp_quat, "velocity obs", sp_vel)
+            print("speed reward check on", exp_obs.shape[0], "expert observations: forward speed mean",
+                  round(float(np.mean(exp_v)), 4), "sd", round(float(np.std(exp_v)), 4), "| sideways mean",
+                  round(float(np.mean(exp_side)), 4))
+
+        # optional foot-lift reward (reward augmentation, InfoGAIL Sec. 3.2), default off:
+        # foot_lift_reward_coef * clip(level / foot_lift_floor, 0, 1), level = the lower of the two feet's highest
+        # lift over the last foot_lift_window seconds; a foot's lift = lowest point of its contact capsules above the
+        # floor. foot_lift_floor (m) is read off the pooled expert data (both styles together, no labels). A new
+        # episode starts with a grace window filled with the floor value.
+        lift_coef = float(getattr(config, "foot_lift_reward_coef", 0.0) or 0.0)
+        lift_on = lift_coef > 0
+        n_spd = 1 if speed_on else 0
+        lift_caps = []
+        if lift_on:
+            import mujoco
+            lift_floor = float(getattr(config, "foot_lift_floor", 0.0) or 0.0)
+            assert lift_floor > 0, "foot_lift_floor (m) must be set when foot_lift_reward_coef > 0"
+            try:
+                lift_dt = float(env.dt)
+            except Exception:
+                lift_dt = float(env.info.dt)
+            lift_w = max(2, int(round(float(getattr(config, "foot_lift_window", 1.5)) / lift_dt)))
+            lift_geoms = getattr(config, "foot_lift_geoms", None) or [["left_foot1", "left_foot2"],
+                                                                      ["right_foot1", "right_foot2"]]
+            for names in lift_geoms:
+                caps = []
+                for name in names:
+                    gid = int(mujoco.mj_name2id(env._model, mujoco.mjtObj.mjOBJ_GEOM, str(name)))
+                    assert gid >= 0 and int(env._model.geom_type[gid]) == int(mujoco.mjtGeom.mjGEOM_CAPSULE), \
+                        f"foot_lift_geoms: {name} is not a capsule geom of the model"
+                    caps.append((gid, float(env._model.geom_size[gid, 0]), float(env._model.geom_size[gid, 1])))
+                lift_caps.append(caps)
+            print("foot-lift reward: coef", lift_coef, "| floor", lift_floor, "m | window", lift_w, "steps x",
+                  lift_dt, "s | per foot (geom id, radius, half length):", lift_caps)
+
+        def _foot_heights(data):
+            # (..., n_feet): per foot, min over its capsules of centre z - |capsule axis z| * half length - radius
+            feet = []
+            for caps in lift_caps:
+                lows = [data.geom_xpos[..., g, 2] - jnp.abs(data.geom_xmat[..., g, 2, 2]) * hl - r
+                        for g, r, hl in caps]
+                feet.append(jnp.min(jnp.stack(lows, axis=-1), axis=-1))
+            return jnp.stack(feet, axis=-1)
+
+        def _q_window(hist):
+            # hist (..., win_len, feat_dim), oldest frame first -> (..., win_n * feat_dim)
+            frames = hist[..., ::win_s, :]
+            if win_center:
+                frames = frames - jnp.mean(frames, axis=-2, keepdims=True)
+            return frames.reshape(frames.shape[:-2] + (win_n * feat_dim,))
+
         if agent_state is not None:
             train_state, disc_train_state, post_train_state = \
                 agent_state.train_state, agent_state.disc_train_state, agent_state.post_train_state
@@ -167,8 +575,8 @@ class InfoGAILJax(GAILJax):
         if train_state is None:
             rng, _rng1, _rng2, _rng3 = jax.random.split(rng, 4)
             network_params = network.init(_rng1, jnp.zeros(obs_dim + n_codes))
-            discrim_params = discriminator.init(_rng2, jnp.zeros(obs_dim))
-            post_params = posterior.init(_rng3, jnp.zeros(obs_dim))
+            discrim_params = discriminator.init(_rng2, jnp.zeros(disc_dim))
+            post_params = posterior.init(_rng3, jnp.zeros(q_net_dim))
 
         train_state = TrainState.create(
             apply_fn=network.apply,
@@ -188,6 +596,11 @@ class InfoGAILJax(GAILJax):
             run_stats=post_params["run_stats"] if post_train_state is None else post_train_state.run_stats,
             tx=post_tx,
         )
+        wc_carry = ()
+        if wc_on:
+            wc_params = discriminator.init(jax.random.fold_in(rng, 7919), jnp.zeros(win_n * feat_dim))
+            wc_carry = (TrainState.create(apply_fn=discriminator.apply, params=wc_params["params"],
+                                          run_stats=wc_params["run_stats"], tx=disc_tx),)
 
         env = cls._wrap_env(env, config)
 
@@ -195,6 +608,20 @@ class InfoGAILJax(GAILJax):
         rng, _rng = jax.random.split(rng)
         reset_rng = jax.random.split(_rng, config.num_envs)
         obsv, env_state = env.reset(reset_rng)
+        if win_n > 1:
+            hist = jnp.repeat(_post_in(obsv)[:, None, :], win_len, axis=1)
+        else:
+            hist = jnp.zeros((config.num_envs, 1, 1))
+        # smoothed forward speed per env for the speed reward (carried only when the option is on)
+        spd_carry = (_fwd_speed(obsv),) if speed_on else ()
+        # foot-lift window per env (carried only when that option is on): lift of each foot over the last lift_w
+        # steps; it starts as a grace window filled with the floor value
+        lift_carry = (jnp.full((config.num_envs, lift_w, len(lift_caps)), lift_floor),) if lift_on else ()
+        n_lift = 1 if lift_on else 0
+        # windowed critic only: the last dwin_len - 1 observations of each env (oldest first) and how many of them,
+        # counted back from the newest, belong to the current episode
+        crit_carry = ((jnp.repeat(obsv[:, None, :], dwin_len - 1, axis=1), jnp.ones((config.num_envs,), jnp.int32))
+                      if dwin_on else ())
 
         # latent codes are sampled uniformly per env; a new code is drawn one step after an episode ends, so that
         # the (final observation, old code) pair used for value bootstrapping stays consistent
@@ -205,10 +632,16 @@ class InfoGAILJax(GAILJax):
         train_state_buffer = TrainStateBuffer.create(train_state, config.validation.num)
 
         def _update_step(runner_state, unused):
+            if wc_on:
+                wc_train_state = runner_state[-1]
+                runner_state = runner_state[:-1]
 
             def _env_step(runner_state, unused):
                 (train_state, disc_train_state, post_train_state, env_state, last_obs, codes, pending_reset,
-                 train_state_buffer, rng) = runner_state
+                 train_state_buffer, rng, hist, *spd_carry) = runner_state
+                crit_carry = spd_carry[n_spd + n_lift:]   # windowed critic only: [frame history, frame count]
+                lift_carry = spd_carry[n_spd:n_spd + n_lift]   # extra carries: [smoothed speed] + [foot-lift window], each only when on
+                spd_carry = spd_carry[:n_spd]
 
                 rng, _rng = jax.random.split(rng)
                 obs_aug = cls._augment_obs(last_obs, codes, n_codes)
@@ -232,18 +665,69 @@ class InfoGAILJax(GAILJax):
                 rng, _rng = jax.random.split(rng)
                 new_codes = jax.random.randint(_rng, codes.shape, 0, n_codes)
                 codes = jnp.where(pending_reset, new_codes, codes)
+                hist_restart = pending_reset   # the code switches after this step: a new history starts with obsv
                 pending_reset = done.astype(bool)
 
-                runner_state = (train_state, disc_train_state, post_train_state, env_state, obsv, codes,
-                                pending_reset, train_state_buffer, rng)
-                return runner_state, transition
+                # posterior window of the state this transition starts from (last_obs); then the history moves on to
+                # obsv. At done the wrapper returns the old episode's last observation, so the step after done still
+                # belongs to the old episode (and the old code); the new history starts with the next observation
+                if win_n > 1:
+                    q_feat = _q_window(hist)
+                    f_new = _post_in(obsv)
+                    shifted = jnp.concatenate([hist[:, 1:], f_new[:, None, :]], axis=1)
+                    fresh = jnp.repeat(f_new[:, None, :], win_len, axis=1)
+                    hist = jnp.where(hist_restart[:, None, None], fresh, shifted)
+                else:
+                    q_feat = jnp.zeros((config.num_envs, 0))
 
-            runner_state, traj_batch = jax.lax.scan(
+                # smoothed forward speed of the state this transition starts from (it already includes last_obs);
+                # then it moves on to obsv and restarts where the posterior history restarts (first obs of a new episode)
+                spd_out = ()
+                if speed_on:
+                    spd_t = spd_carry[0]
+                    v_new = _fwd_speed(obsv)
+                    spd_carry = [jnp.where(hist_restart, v_new, (1.0 - sp_alpha) * spd_t + sp_alpha * v_new)]
+                    spd_out = (spd_t,)
+
+                # foot-lift level of the state this transition starts from (window up to last_obs); then the window moves
+                # on to the state after this step and restarts (grace window) where the posterior history restarts
+                lift_out = ()
+                if lift_on:
+                    lift_buf = lift_carry[0]
+                    lift_out = (jnp.min(jnp.max(lift_buf, axis=1), axis=-1),)
+                    h_new = _foot_heights(env_state.data).astype(lift_buf.dtype)
+                    shifted = jnp.concatenate([lift_buf[:, 1:], h_new[:, None, :]], axis=1)
+                    fresh = jnp.concatenate([jnp.full_like(lift_buf[:, 1:], lift_floor), h_new[:, None, :]], axis=1)
+                    lift_carry = [jnp.where(hist_restart[:, None, None], fresh, shifted)]
+
+                # windowed critic: the window ending at the state after this step; then the history moves on to obsv
+                # and restarts where the posterior history restarts (the step after an episode end is not a real window)
+                crit_out = ()
+                if dwin_on:
+                    chist, ccnt = crit_carry
+                    frames = jnp.concatenate([chist, obsv[:, None, :]], axis=1)[:, ::dwin_s, :]
+                    win_ok = (ccnt >= dwin_len - 1) & jnp.logical_not(hist_restart)
+                    crit_out = (frames.reshape((frames.shape[0], disc_dim)), win_ok)
+                    shifted = jnp.concatenate([chist[:, 1:], obsv[:, None, :]], axis=1)
+                    fresh = jnp.repeat(obsv[:, None, :], dwin_len - 1, axis=1)
+                    chist = jnp.where(hist_restart[:, None, None], fresh, shifted)
+                    ccnt = jnp.where(hist_restart, 1, jnp.minimum(ccnt + 1, dwin_len - 1)).astype(jnp.int32)
+                    crit_carry = (chist, ccnt)
+
+                runner_state = (train_state, disc_train_state, post_train_state, env_state, obsv, codes,
+                                pending_reset, train_state_buffer, rng, hist) + tuple(spd_carry) + tuple(lift_carry) \
+                    + tuple(crit_carry)
+                return runner_state, (transition, q_feat) + spd_out + lift_out + crit_out
+
+            runner_state, (traj_batch, q_batch, *spd_batch) = jax.lax.scan(
                 _env_step, runner_state, None, config.num_steps
             )
 
             (train_state, disc_train_state, post_train_state, env_state, last_obs, codes, pending_reset,
-             train_state_buffer, rng) = runner_state
+             train_state_buffer, rng, hist, *spd_carry) = runner_state
+            crit_batch = spd_batch[n_spd + n_lift:]   # windowed critic only: [critic window, window is real]
+            lift_batch = spd_batch[n_spd:n_spd + n_lift]   # extra scan outputs: [smoothed speed] + [foot-lift level]
+            spd_batch = spd_batch[:n_spd]
             y, _ = network.apply({'params': train_state.params,
                                   'run_stats': train_state.run_stats},
                                  cls._augment_obs(last_obs, codes, n_codes), mutable=["run_stats"])
@@ -253,13 +737,42 @@ class InfoGAILJax(GAILJax):
             obs_raw = traj_batch.obs[..., :obs_dim]
             traj_codes = jnp.argmax(traj_batch.obs[..., obs_dim:], axis=-1)
             flat_obs = obs_raw.reshape((-1, obs_dim))
-            scores = cls._critic_scores(flat_obs, discriminator, disc_train_state).reshape(traj_batch.reward.shape)
-            log_q = cls._log_posterior(flat_obs, traj_codes.reshape(-1), posterior,
+            if dwin_on:
+                flat_disc = crit_batch[0].reshape((-1, disc_dim))
+                win_ok = crit_batch[1].reshape(-1)
+            else:
+                flat_disc = flat_obs
+            scores = cls._critic_scores(flat_disc, discriminator, disc_train_state).reshape(traj_batch.reward.shape)
+            if dwin_on:
+                # windows that are not real get the mean score of the real ones
+                ok = win_ok.reshape(scores.shape)
+                scores = jnp.where(ok, scores, jnp.sum(jnp.where(ok, scores, 0.0)) / jnp.maximum(jnp.sum(ok), 1))
+            q_in = q_batch.reshape((-1, post_dim)) if win_n > 1 else _post_in(flat_obs)
+            log_q = cls._log_posterior(_q_net_in(q_in), traj_codes.reshape(-1), posterior,
                                        post_train_state).reshape(traj_batch.reward.shape)
-            disc_reward = config.disc_reward_scale * scores + config.reward_bias
+            if disc_center:
+                disc_reward = config.disc_reward_scale * (scores - jnp.mean(scores)) + config.reward_bias
+            else:
+                disc_reward = config.disc_reward_scale * scores + config.reward_bias
             rewards = (config.proportion_env_reward * traj_batch.reward +
                        (1 - config.proportion_env_reward) * disc_reward +
-                       config.info_coef * log_q)
+                       _info_weight(train_state.step) * log_q)
+            if speed_on:
+                speed_rew = speed_coef * jnp.exp(-jnp.square((spd_batch[0] - sp_target) / sp_sigma))
+                rewards = rewards + speed_rew
+            if lift_on:
+                lift_rew = lift_coef * jnp.clip(lift_batch[0] / lift_floor, 0.0, 1.0)
+                rewards = rewards + lift_rew
+            if wc_on:
+                # windows that still hold the padding of an episode start repeat their first frame: not real
+                wc_win = q_batch.reshape((-1, win_n * feat_dim))
+                wc_ok = jnp.any(wc_win[:, :feat_dim] != wc_win[:, feat_dim:2 * feat_dim], axis=-1)
+                wc_okf = wc_ok.astype(jnp.float32)
+                wc_scores = cls._critic_scores(wc_win, discriminator, wc_train_state).reshape(-1)
+                wc_mean = jnp.sum(wc_scores * wc_okf) / jnp.maximum(jnp.sum(wc_okf), 1.0)
+                wc_w = _wc_weight(train_state.step)
+                wc_rew = wc_w * jnp.where(wc_ok, wc_scores - wc_mean, 0.0)
+                rewards = rewards + wc_rew.reshape(rewards.shape)
 
             def _calculate_gae(traj_batch, last_val, rewards):
                 def _get_advantages(gae_and_next_value, x):
@@ -286,8 +799,8 @@ class InfoGAILJax(GAILJax):
                     traj_batch, advantages, targets = batch_info
 
                     def _loss_fn(params, traj_batch, gae, targets):
-                        y, _ = network.apply({'params': params, 'run_stats': train_state.run_stats},
-                                             traj_batch.obs, mutable=["run_stats"])
+                        y, sym_upd = network.apply({'params': params, 'run_stats': train_state.run_stats},
+                                                   traj_batch.obs, mutable=["run_stats"])
                         pi, value = y
                         log_prob = pi.log_prob(traj_batch.action)
 
@@ -306,6 +819,10 @@ class InfoGAILJax(GAILJax):
                         entropy = pi.entropy().mean()
 
                         total_loss = loss_actor + config.vf_coef * value_loss - config.ent_coef * entropy
+                        if sym_on:
+                            # mirror-symmetry loss, normalised with this pass's statistics (see the option's setup)
+                            sym_loss = _sym_loss(params, traj_batch.obs, pi, sym_upd)
+                            return total_loss + sym_coef * sym_loss, (value_loss, loss_actor, entropy, sym_loss)
                         return total_loss, (value_loss, loss_actor, entropy)
 
                     grad_fn = jax.value_and_grad(_loss_fn, has_aux=True)
@@ -331,10 +848,18 @@ class InfoGAILJax(GAILJax):
                 update_state = (train_state, traj_batch, advantages, targets, rng)
                 return update_state, total_loss
 
+            if sym_on:
+                # index of this update, counted from 0 as the info-reward ramp counts it (taken before the PPO update)
+                sym_update = train_state.step // (config.num_minibatches * config.update_epochs)
             update_state = (train_state, traj_batch, advantages, targets, rng)
             update_state, loss_info = jax.lax.scan(_update_epoch, update_state, None, config.update_epochs)
             train_state = update_state[0]
             rng = update_state[-1]
+            if sym_on:
+                # loss_info = (total, (value loss, actor loss, entropy, sym loss)), each (epochs, minibatches)
+                _, (sym_v, sym_a, sym_e, sym_l) = loss_info
+                jax.debug.callback(_sym_log, sym_update, jnp.mean(sym_l), jnp.mean(sym_a), jnp.mean(sym_v),
+                                   jnp.mean(sym_e))
 
             def _get_one_batch(data, batch_size, rng):
                 idx = jax.random.randint(rng, shape=(batch_size,), minval=0, maxval=data.shape[0])
@@ -342,6 +867,20 @@ class InfoGAILJax(GAILJax):
 
             # > 0: gradient penalty (WGAN-GP) with this weight instead of weight clipping
             wgan_gp = float(getattr(config, "wgan_gp", 0.0) or 0.0)
+            # opt-in, default raw: "normalized" takes the penalty on dD/dx_norm (critic RunningMeanStd space)
+            gp_space = str(getattr(config, "wgan_gp_space", "raw") or "raw")
+            assert gp_space in ("raw", "normalized"), f"wgan_gp_space must be raw or normalized, got {gp_space}"
+            # opt-in, default unset: with "normalized", only these observation dims are measured in sd units
+            gp_norm_ind = getattr(config, "wgan_gp_norm_ind", None)
+            gp_norm_mask = None
+            if gp_norm_ind is not None:
+                assert gp_space == "normalized", "wgan_gp_norm_ind needs wgan_gp_space=normalized"
+                gp_ind = np.asarray(list(gp_norm_ind), dtype=int)
+                assert gp_ind.min() >= 0 and gp_ind.max() < obs_dim, "wgan_gp_norm_ind outside the observation"
+                gp_mask = np.zeros(disc_dim, dtype=bool)
+                for w in range(dwin_n):
+                    gp_mask[w * obs_dim + gp_ind] = True
+                gp_norm_mask = jnp.asarray(gp_mask)
 
             # UPDATE WGAN CRITIC
             def _update_discriminator(carry, unused):
@@ -366,6 +905,13 @@ class InfoGAILJax(GAILJax):
                                                        x[None], mutable=["run_stats"])
                             return jnp.sum(s)
                         grad_x = jax.vmap(jax.grad(_score))(mix)
+                        if gp_space == "normalized":
+                            # dD/dx_norm = dD/dx * sd, sd = the critic's running input scale
+                            gp_sd = jnp.sqrt(updates["run_stats"]["RunningMeanStd_0"]["var"] + 1e-8)
+                            if gp_norm_mask is not None:
+                                # the other dims keep the raw-unit penalty
+                                gp_sd = jnp.where(gp_norm_mask, gp_sd, 1.0)
+                            grad_x = grad_x * jax.lax.stop_gradient(gp_sd)
                         loss = loss + wgan_gp * jnp.mean((jnp.linalg.norm(grad_x, axis=-1) - 1.0) ** 2)
                     return loss, (disc_train_state, plcy_scores, exp_scores)
 
@@ -374,8 +920,16 @@ class InfoGAILJax(GAILJax):
                 else:
                     rng, _rng1, _rng2 = jax.random.split(rng, 3)
                     gp_rng = None
-                plcy_input = _get_one_batch(flat_obs, config.disc_minibatch_size, _rng1)
-                demo_input = _get_one_batch(expert_dataset.observations, config.disc_minibatch_size, _rng2)
+                if dwin_on:
+                    # policy windows drawn among the real ones only
+                    p_ok = win_ok.astype(jnp.float32)
+                    idx = jax.random.choice(_rng1, flat_disc.shape[0], shape=(config.disc_minibatch_size,),
+                                            replace=True, p=p_ok / jnp.sum(p_ok))
+                    plcy_input = flat_disc[idx]
+                    demo_input = _get_one_batch(exp_win, config.disc_minibatch_size, _rng2)
+                else:
+                    plcy_input = _get_one_batch(flat_obs, config.disc_minibatch_size, _rng1)
+                    demo_input = _get_one_batch(expert_dataset.observations, config.disc_minibatch_size, _rng2)
                 inputs = jnp.concatenate([plcy_input, demo_input], axis=0)
 
                 grad_fn = jax.value_and_grad(_critic_loss, has_aux=True)
@@ -394,6 +948,49 @@ class InfoGAILJax(GAILJax):
             (disc_train_state, rng), (plcy_scores, exp_scores) = jax.lax.scan(
                 _update_discriminator, (disc_train_state, rng), xs=None, length=config.n_disc_epochs)
 
+            # UPDATE THE WINDOW CRITIC (wcrit_coef > 0 only): real policy windows of this batch against expert windows
+            if wc_on:
+                def _update_wcrit(carry, unused):
+                    wc_ts, key = carry
+                    key, k_p, k_e, k_gp = jax.random.split(key, 4)
+                    p_idx = jax.random.choice(k_p, wc_win.shape[0], shape=(config.disc_minibatch_size,), replace=True,
+                                              p=wc_okf / jnp.maximum(jnp.sum(wc_okf), 1.0))
+                    plcy = wc_win[p_idx]
+                    demo = _get_one_batch(wc_exp_win, config.disc_minibatch_size, k_e)
+                    if mirror_perm is not None:
+                        plcy = jnp.concatenate([plcy, _wc_mirror(plcy)], axis=0)
+                        demo = jnp.concatenate([demo, _wc_mirror(demo)], axis=0)
+                    n = plcy.shape[0]
+                    inputs = jnp.concatenate([plcy, demo], axis=0)
+
+                    def _wc_loss(params):
+                        scores, updates = discriminator.apply({'params': params, 'run_stats': wc_ts.run_stats},
+                                                              inputs, mutable=["run_stats"])
+                        loss = jnp.mean(scores[:n]) - jnp.mean(scores[n:])
+                        eps = jax.random.uniform(k_gp, (n, 1))
+                        mix = eps * inputs[n:] + (1.0 - eps) * inputs[:n]
+
+                        def _score(x):
+                            s, _ = discriminator.apply({'params': params, 'run_stats': updates["run_stats"]},
+                                                       x[None], mutable=["run_stats"])
+                            return jnp.sum(s)
+                        grad_x = jax.vmap(jax.grad(_score))(mix)
+                        # dD/dx_norm = dD/dx * sd, sd = the critic's running input scale
+                        sd = jnp.sqrt(updates["run_stats"]["RunningMeanStd_0"]["var"] + 1e-8)
+                        grad_x = grad_x * jax.lax.stop_gradient(sd)
+                        loss = loss + wc_gp * jnp.mean((jnp.linalg.norm(grad_x, axis=-1) - 1.0) ** 2)
+                        return loss, (updates["run_stats"], jnp.mean(scores[:n]), jnp.mean(scores[n:]))
+
+                    (_, (run_stats, p_sc, e_sc)), grads = jax.value_and_grad(_wc_loss, has_aux=True)(wc_ts.params)
+                    wc_ts = wc_ts.apply_gradients(grads=grads).replace(run_stats=run_stats)
+                    return (wc_ts, key), (p_sc, e_sc)
+
+                (wc_train_state, _), (wc_p_sc, wc_e_sc) = jax.lax.scan(
+                    _update_wcrit, (wc_train_state, jax.random.fold_in(rng, 7920)), xs=None,
+                    length=config.n_disc_epochs)
+                jax.debug.callback(_wc_log, train_state.step // (config.num_minibatches * config.update_epochs),
+                                   wc_w, jnp.mean(wc_p_sc), jnp.mean(wc_e_sc), jnp.std(wc_rew), jnp.mean(wc_okf))
+
             # UPDATE POSTERIOR Q(c|s): maximize the variational lower bound on I(c; s)
             def _update_posterior(carry, unused):
                 post_train_state, rng = carry
@@ -409,7 +1006,17 @@ class InfoGAILJax(GAILJax):
 
                 rng, _rng = jax.random.split(rng)
                 idx = jax.random.randint(_rng, (config.post_minibatch_size,), 0, flat_obs.shape[0])
-                inputs, labels = flat_obs[idx], traj_codes.reshape(-1)[idx]
+                inputs = q_in[idx] if win_n > 1 else _post_in(flat_obs[idx])
+                labels = traj_codes.reshape(-1)[idx]
+                if post_noise > 0:
+                    rng, _rng_noise = jax.random.split(rng)
+                    inputs = inputs + post_noise_sd * jax.random.normal(_rng_noise, inputs.shape, dtype=inputs.dtype)
+                if mirror_perm is not None:
+                    # every window also mirrored left/right, with the same code
+                    mirrored = inputs.reshape((-1, win_n, feat_dim))[..., mirror_perm].reshape(inputs.shape)
+                    inputs = jnp.concatenate([inputs, mirrored], axis=0)
+                    labels = jnp.concatenate([labels, labels], axis=0)
+                inputs = _q_net_in(inputs)
 
                 grad_fn = jax.value_and_grad(_posterior_loss, has_aux=True)
                 (loss, (run_stats, acc)), grads = grad_fn(post_train_state.params, post_train_state, inputs, labels)
@@ -428,6 +1035,10 @@ class InfoGAILJax(GAILJax):
                 posterior_loss=jnp.mean(post_loss),
                 posterior_accuracy=jnp.mean(post_acc),
                 mean_log_posterior=jnp.mean(log_q),
+                **({"mean_speed_reward": jnp.mean(speed_rew), "mean_smoothed_speed": jnp.mean(spd_batch[0])}
+                  if speed_on else {}),
+                **({"mean_lift_reward": jnp.mean(lift_rew), "mean_lift_level": jnp.mean(lift_batch[0])}
+                  if lift_on else {}),
                 mean_episode_return=jnp.sum(jnp.where(logged_metrics.done, logged_metrics.returned_episode_returns, 0.0)) / jnp.sum(logged_metrics.done),
                 mean_episode_length=jnp.sum(jnp.where(logged_metrics.done, logged_metrics.returned_episode_lengths, 0.0)) / jnp.sum(logged_metrics.done),
                 max_timestep=jnp.max(logged_metrics.timestep * config.num_envs),
@@ -484,12 +1095,14 @@ class InfoGAILJax(GAILJax):
                                               lambda x, y: x, train_state_buffer, train_state)
 
             runner_state = (train_state, disc_train_state, post_train_state, env_state, last_obs, codes,
-                            pending_reset, train_state_buffer, rng)
+                            pending_reset, train_state_buffer, rng, hist) + tuple(spd_carry)
+            if wc_on:
+                runner_state = runner_state + (wc_train_state,)
             return runner_state, (metric, validation_metrics)
 
         rng, _rng = jax.random.split(rng)
         runner_state = (train_state, disc_train_state, post_train_state, env_state, obsv, codes, pending_reset,
-                        train_state_buffer, _rng)
+                        train_state_buffer, _rng, hist) + spd_carry + lift_carry + crit_carry + wc_carry
         runner_state, metrics = jax.lax.scan(_update_step, runner_state, None, config.num_updates)
 
         agent_state = cls._agent_state(train_state=runner_state[0], disc_train_state=runner_state[1],

@@ -165,6 +165,7 @@ class UnitreeH1(BaseRobotHumanoid):
                  spec: Union[str, MjSpec] = None,
                  observation_spec: List[Observation] = None,
                  actuation_spec: List[str] = None,
+                 ctrlrange_scale: dict = None,
                  **kwargs) -> None:
         """
         Constructor.
@@ -187,6 +188,16 @@ class UnitreeH1(BaseRobotHumanoid):
 
         # load the model specification
         spec = mujoco.MjSpec.from_file(spec) if not isinstance(spec, MjSpec) else spec
+
+        # diagnostic option, default off: scale the control range (the motor torque limit) of named actuators
+        if ctrlrange_scale:
+            scale = {str(k): float(v) for k, v in dict(ctrlrange_scale).items()}
+            missing = sorted(set(scale) - {a.name for a in spec.actuators})
+            assert not missing, f"ctrlrange_scale: no actuator named {missing}"
+            for a in spec.actuators:
+                if a.name in scale:
+                    a.ctrlrange = [float(x) * scale[a.name] for x in a.ctrlrange]
+            print("actuator control range scaled:", scale)
 
         # get the observation and action specification
         if observation_spec is None:

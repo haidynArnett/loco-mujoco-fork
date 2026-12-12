@@ -50,6 +50,26 @@ The validation environments cycle through the latent codes. All results will be 
 
 ---
 
+### K setting (H1 Neutral / March data)
+
+`conf_K.yaml` is `conf.yaml` plus the setting that worked best for us with 2 codes on `h1_style_data/`. Run from this
+folder:
+
+```bash
+python experiment.py --config-name conf_K                            # seed s8 (default)
+python experiment.py --config-name conf_K experiment.seed_offset=10  # seed s1 (seed sN: seed_offset 10*N)
+```
+
+s8 is the best of our 24 K seeds (trained agent: `h1_style_eval/results/K_s8/`). About 4 seeds in 10 pass our checks.
+Normal GPU training is not bit-for-bit repeatable, so the same seed gives a different run; our seeds ran in
+deterministic mode.
+
+- Put `--config-name conf_K` before all `key=value` overrides, or Hydra stops with "unrecognized arguments".
+- A key not in the loaded config needs a leading `+` (with `conf.yaml`: `+experiment.speed_reward_coef=5.0`); a key in
+  it must not have one. `++key=value` works in both cases.
+
+---
+
 ### 📈 Evaluation
 
 To evaluate the trained agent, run:
