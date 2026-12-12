@@ -1,21 +1,17 @@
-# K: all 24 training seeds
+# K: all 24 seeds
 
-`conf_K.yaml` with seeds s0–s23 (`experiment.seed_offset` = 10 × N), deterministic training, recorded and scored as
-in `README.md`. A seed passes only if all four checks hold. Style labels are used only in these checks, never in
-training.
+Seeds s0–s23 of `conf_K.yaml` (`seed_offset` = 10 × N), trained in deterministic mode, scored as in `README.md`.
+A seed passes only if all four checks hold; style labels are used only here, never in training.
 
 1. `balanced_stride_acc` ≥ 0.995.
 2. `fall_rate` ≤ 0.15 (both codes together).
-3. The code mapped to Neutral: pelvis height median ≥ 1.03 m, knee angle median ≤ 25°, step length
-   (speed / cadence) ≥ 0.30 m, cadence ≤ 110 steps/min, `fd_neutral` ≤ 19.8.
-4. The code mapped to March: median `stomp_score` ≥ 0.5 on each leg.
+3. Neutral code: median pelvis height ≥ 1.03 m, median knee angle ≤ 25°, step length (speed / cadence) ≥ 0.30 m,
+   cadence ≤ 110 steps/min, `fd_neutral` ≤ 19.8.
+4. March code: median `stomp_score` ≥ 0.5 on each leg.
 
-10 of 24 passed (Wilson 95% interval 0.24–0.61). Among them s8 has the lowest `fall_rate` and the lowest
-`fd_neutral + fd_stomp`.
-
-`balanced_stride_acc`, `fall_rate`, `fd_neutral` and `fd_stomp` (stomp = March) are from each seed's `methods.csv`,
-the Neutral cadence from `summary.csv`. Pelvis height, knee angle and the per-leg stomp come from our own scripts, not
-from `evaluate.py`.
+10 of 24 passed (Wilson 95% interval 0.24–0.61); among them s8 has the lowest `fall_rate` and fd sum
+(`fd_neutral + fd_stomp`; stomp = March). Pelvis height, knee angle and per-leg stomp come from our own scripts, the
+rest from `evaluate.py` (`methods.csv`, `summary.csv`).
 
 | seed | passed | failed checks | balanced_stride_acc | fall_rate | fd_neutral | fd_stomp | fd sum | Neutral cadence (steps/min) | March stomp L / R |
 |---|---|---|---|---|---|---|---|---|---|

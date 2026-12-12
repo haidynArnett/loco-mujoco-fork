@@ -1,26 +1,23 @@
-# K setting: InfoGAIL with 2 codes on the H1 Neutral / March data. It is conf.yaml plus the values below.
-# Run from this folder (the data path is relative to it):  python experiment.py --config-name conf_K
-# Default seed: s8 (seed_offset 80), the best of our 24 K seeds. It was trained in deterministic mode;
-# normal GPU training with the same seed gives a different run.
-# Another seed:  python experiment.py --config-name conf_K experiment.seed_offset=10   (our seed sN uses seed_offset 10*N)
+# K setting: conf.yaml plus the values below (InfoGAIL, 2 codes, H1 Neutral / March data).
+# Run from this folder: python experiment.py --config-name conf_K
 defaults:
   - conf
   - _self_
 
 experiment:
-  custom_traj_path: ../../../h1_style_data/data/h1_neutral_march_100hz_pinstraight.npz
-  total_timesteps: 100e6         # conf.yaml: 75e6
-  info_coef: 2.5                 # info reward weight after the ramp (conf.yaml: 1.0)
-  info_ramp_start: 1300          # info reward off for the first 1300 updates, then ramped up over 700 updates
-  info_ramp_updates: 700
-  wgan_gp: 10.0                  # gradient penalty instead of weight clipping
-  wgan_gp_space: normalized      # penalty on dD/dx in the critic's normalised units ...
-  wgan_gp_norm_ind: [0, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]   # ... for pelvis height and the leg joint angles
-  disc_reward_center: true       # critic score minus its batch mean in the reward
-  speed_reward_coef: 5.0         # reward for walking at the expert's mean forward speed
-  post_obs_ind: [14, 17, 18, 19, 22, 23]   # Q sees hip flexion, knee and ankle angles of both legs ...
+  custom_traj_path: ../../../h1_style_data/data/h1_neutral_march_100hz_pinstraight.npz   # training data
+  total_timesteps: 100e6         # environment steps
+  info_coef: 2.5                 # info reward weight ...
+  info_ramp_start: 1300          # ... 0 until this update ...
+  info_ramp_updates: 700         # ... then a linear ramp
+  wgan_gp: 10.0                  # gradient penalty instead of weight clipping ...
+  wgan_gp_space: normalized      # ... in normalised units ...
+  wgan_gp_norm_ind: [0, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]   # ... for pelvis height and leg joint angles
+  disc_reward_center: true       # critic score minus its batch mean
+  speed_reward_coef: 5.0         # reward for walking at the expert's mean forward speed (both styles, no labels)
+  post_obs_ind: [14, 17, 18, 19, 22, 23]   # Q sees hip flexion, knee and ankle angles ...
   post_window: 15                # ... over 15 frames ...
-  post_window_stride: 10         # ... 10 control steps apart ...
-  post_window_center: true       # ... with the window mean subtracted ...
-  post_mirror_perm: [3, 4, 5, 0, 1, 2]   # ... and left/right mirrored copies added to its batch
-  seed_offset: 80                # seed s8; training seed = seed_offset + 1
+  post_window_stride: 10         # ... 10 steps apart ...
+  post_window_center: true       # ... minus the window mean ...
+  post_mirror_perm: [3, 4, 5, 0, 1, 2]   # ... plus left/right mirrored copies
+  seed_offset: 80                # seed s8
