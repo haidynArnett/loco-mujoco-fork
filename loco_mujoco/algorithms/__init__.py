@@ -4,4 +4,5 @@ from .ppo_jax import PPOJax
 from .gail_jax import GAILJax
 from .infogail_jax import InfoGAILJax
 from .linfogail_jax import LInfoGAILJax
+from .clip_supervision_jax import CLIPSupervisionJax
 from .amp_jax import AMPJax
