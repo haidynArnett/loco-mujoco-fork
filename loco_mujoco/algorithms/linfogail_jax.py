@@ -12,6 +12,7 @@ import optax
 from loco_mujoco.algorithms import ActorCritic, FullyConnectedNet, Transition, TrainState, TrainStateBuffer, \
     MetricHandlerTransition
 from loco_mujoco.algorithms.gail_jax import GAILJax, GAILAgentConf, GAILAgentState, GailSummaryMetrics
+from loco_mujoco.algorithms.common.progress import report_progress
 from loco_mujoco.core.wrappers import LogEnvState
 from loco_mujoco.utils import MetricsHandler, ValidationSummary
 from dataclasses import replace
@@ -604,6 +605,8 @@ class LInfoGAILJax(GAILJax):
                 mean_episode_length=jnp.sum(jnp.where(logged_metrics.done, logged_metrics.returned_episode_lengths, 0.0)) / jnp.sum(logged_metrics.done),
                 max_timestep=jnp.max(logged_metrics.timestep * config.num_envs),
             )
+            if getattr(config, "progress_bar", False):
+                report_progress(counter, config.num_updates, metric.mean_episode_length, metric.mean_episode_return)
 
             def _evaluation_step():
                 # evaluation envs cycle through the latent conditions

@@ -111,6 +111,7 @@ experiment:
   weight_decay: 0.0
   normalize_env: true
   debug: false
+  progress_bar: true         # tqdm bar over updates (host callback each update)
   n_seeds: 1  # while automatically take seeds from 1 to n_seeds
   vmap_across_seeds: true
   validation:
