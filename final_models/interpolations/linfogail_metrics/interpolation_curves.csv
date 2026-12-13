@@ -1,0 +1,3 @@
+method,seed,interp_group,fall_rate_min,fall_rate_max,n_alpha,n_alpha_with_strides,spearman_medians,span,max_jump,max_jump_between,jump_ratio,frac_increasing_steps,spearman_episodes,endpoints,oriented,spearman_medians_lo,spearman_medians_hi,jump_ratio_lo,jump_ratio_hi
+LInfoGAIL,0,walking_text>marching_text,0.0625,0.3125,5,5,0.6,0.781099382966891,0.7182391789502409,0.75-1,0.9195234237954653,0.5,0.6223985768455437,neutral>stomp,False,0.6,0.6,0.9189404857237149,0.9201810419344478
+LInfoGAIL,pooled,walking_text>marching_text,0.0625,0.3125,5,5,0.6,0.781099382966891,0.7182391789502409,0.75-1,0.9195234237954653,0.5,0.6223985768455437,neutral>stomp,False,0.6,0.6,0.9189404857237149,0.9201810419344478

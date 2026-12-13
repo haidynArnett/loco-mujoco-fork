@@ -1,0 +1,44 @@
+{
+ "note": "code-to-style maps from calibration runs (map_codes.py)",
+ "maps": [
+  {
+   "file": "infogail_calibration.npz",
+   "method": "InfoGAIL",
+   "seed": 1000,
+   "train_seed": 0,
+   "agent_path": "InfoGAILJax_saved.pkl",
+   "agent_sha1": "91a77b2f1548eb56df2abac91284e7c63340a1d0",
+   "mapping": {
+    "code0": "stomp",
+    "code1": "neutral"
+   },
+   "margin": 1.409575156211617,
+   "stability": 1.0,
+   "median_stomp": {
+    "code0": 1.2072309932398477,
+    "code1": -0.20234416297176927
+   },
+   "n_strides": {
+    "code0": 246,
+    "code1": 234
+   },
+   "walk_success_rate": {
+    "code0": 0.9375,
+    "code1": 1.0
+   },
+   "n_episodes": 16,
+   "vectors": {
+    "code0": [
+     1.0,
+     0.0
+    ],
+    "code1": [
+     0.0,
+     1.0
+    ]
+   },
+   "starts_hash": "16:ff34d0bffeb2",
+   "warnings": []
+  }
+ ]
+}

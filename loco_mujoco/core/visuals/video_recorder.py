@@ -1,8 +1,11 @@
-import os
-import subprocess
-import cv2
 import datetime
+import os
+import shutil
+import subprocess
+import warnings
 from pathlib import Path
+
+import cv2
 
 
 class VideoRecorder(object):
@@ -66,39 +69,75 @@ class VideoRecorder(object):
         self._video_writer_path = str(path)
         self._video_writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc('m', 'p', '4', 'v'),
                                              self._fps, (width, height))
+        if not self._video_writer.isOpened():
+            self._video_writer = None
+            raise RuntimeError(
+                f"Could not open an MP4 video writer for {path}. Check that OpenCV has a video codec backend."
+            )
 
     def stop(self):
-        cv2.destroyAllWindows()
+        if self._video_writer is None:
+            return self._video_writer_path
+
         self._video_writer.release()
+        self._video_writer = None
+        try:
+            cv2.destroyAllWindows()
+        except cv2.error:
+            # destroyAllWindows may be unavailable in headless OpenCV builds.
+            pass
 
         # compress video
-        if self._compress:
-            try:
-                tmp_file = str(self._path / "tmp_") + self._video_name + ".mp4"
-                subprocess.run(
-                    [
-                        "ffmpeg",
-                        "-i", self._video_writer_path,  # Input video
-                        "-c:v", "libx264",  # H.264 codec
-                        "-profile:v", "baseline",  # Set to Baseline profile (can change to main if needed)
-                        "-preset", "fast",  # Encoding preset
-                        "-crf", "23",  # Quality setting
-                        "-an",  # Remove audio
-                        "-r", "30",  # Frame rate
-                        "-y",  # Overwrite existing file
-                        tmp_file  # Output file
-                    ],
-                    stdout=subprocess.DEVNULL,  # Suppress standard output
-                    check=True  # Raise an error if ffmpeg fails
+        if self._compress and self._video_writer_path and os.path.isfile(self._video_writer_path):
+            ffmpeg = shutil.which("ffmpeg")
+            if ffmpeg is None:
+                warnings.warn(
+                    "ffmpeg was not found on PATH; keeping the original OpenCV video without compression: "
+                    f"{self._video_writer_path}",
+                    RuntimeWarning,
                 )
-                os.replace(tmp_file, self._video_writer_path)
-                print("Successfully compressed recorded video and saved at: ", self._video_writer_path)
-
-            except subprocess.CalledProcessError as e:
-                print(f"Video compression failed: {e}")
-
-        self._video_writer = None
+            else:
+                tmp_file = str(self._path / "tmp_") + self._video_name + ".mp4"
+                try:
+                    subprocess.run(
+                        [
+                            ffmpeg,
+                            "-i", self._video_writer_path,
+                            "-c:v", "libx264",
+                            "-profile:v", "baseline",
+                            "-preset", "fast",
+                            "-crf", "23",
+                            "-an",
+                            "-r", "30",
+                            "-y",
+                            tmp_file,
+                        ],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        check=True,
+                    )
+                    if not os.path.isfile(tmp_file) or os.path.getsize(tmp_file) == 0:
+                        raise RuntimeError("ffmpeg completed without producing a non-empty output file")
+                    os.replace(tmp_file, self._video_writer_path)
+                    print("Successfully compressed recorded video and saved at: ", self._video_writer_path)
+                except (subprocess.CalledProcessError, OSError, RuntimeError) as exc:
+                    if os.path.exists(tmp_file):
+                        os.remove(tmp_file)
+                    detail = getattr(exc, "stderr", None)
+                    if detail:
+                        detail = detail.strip().splitlines()[-1]
+                    warnings.warn(
+                        "Video compression failed; keeping the original OpenCV video. "
+                        f"Reason: {detail or exc}. File: {self._video_writer_path}",
+                        RuntimeWarning,
+                    )
 
         self._counter += 1
 
+        return self._video_writer_path
+
+    @property
+    def file_path(self):
+        """Path of the current or most recently finalized recording."""
         return self._video_writer_path

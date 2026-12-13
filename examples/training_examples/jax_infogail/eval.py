@@ -1,6 +1,7 @@
 import os
 import hashlib
 import argparse
+from datetime import datetime
 
 from loco_mujoco import TaskFactory
 from loco_mujoco.algorithms import InfoGAILJax
@@ -16,7 +17,8 @@ os.environ['XLA_FLAGS'] = (
 parser = argparse.ArgumentParser(description='Run evaluation with InfoGAILJax.')
 parser.add_argument('--path', type=str, required=True, help='Path to the agent pkl file')
 parser.add_argument('--use_mujoco', action='store_true', help='Use MuJoCo for evaluation instead of Mjx')
-parser.add_argument('--code', type=int, default=None, help='Latent code to condition the policy on')
+parser.add_argument('--code', type=int, default=None,
+                    help='Evaluate only this latent code (default: render codes 0 and 1)')
 parser.add_argument('--traj', type=str, default=None,
                     help='Trajectory .npz the agent was trained on (default: the file saved with the agent)')
 args = parser.parse_args()
@@ -64,12 +66,20 @@ if args.traj or custom_traj_path:  # same reference data as in training (initial
     factory_params["custom_dataset_conf"] = CustomDatasetConf(traj=Trajectory.load(traj_path))
 env = factory.make(**config.experiment.env_params, **factory_params)
 
-# Determine which evaluation environment to run
-if args.use_mujoco:
-    # run eval mujoco
-    InfoGAILJax.play_policy_mujoco(env, agent_conf, agent_state, deterministic=False, n_steps=10000, record=True,
-                                   train_state_seed=0, code=args.code)
-else:
-    # run eval mjx
-    InfoGAILJax.play_policy(env, agent_conf, agent_state, deterministic=False, n_steps=10000, n_envs=1, record=True,
-                            train_state_seed=0, code=args.code)
+config_n_codes = int(config.experiment.n_codes)
+codes = [(args.code, f"code_{args.code}")] if args.code is not None else [(0, "walking"), (1, "marching")]
+if any(code < 0 or code >= config_n_codes for code, _ in codes):
+    parser.error(f"evaluation needs latent codes 0 and 1, but this checkpoint has n_codes={config_n_codes}")
+eval_tag = datetime.now().strftime("infogail_eval_%Y-%m-%d_%H-%M-%S_%f")
+
+for code, video_name in codes:
+    # Set the name on the renderer before each playback. play_policy stops the viewer
+    # after recording, so the next call constructs a fresh recorder with this name.
+    env._viewer_params["recorder_params"] = {"tag": eval_tag, "video_name": video_name}
+    if args.use_mujoco:
+        InfoGAILJax.play_policy_mujoco(env, agent_conf, agent_state, deterministic=False,
+                                       n_steps=10000, record=True, train_state_seed=0, code=code)
+    else:
+        InfoGAILJax.play_policy(env, agent_conf, agent_state, deterministic=False,
+                                n_steps=10000, n_envs=1, record=True, train_state_seed=0, code=code)
+    print(f"Saved {video_name} rollout (InfoGAIL code {code}) to: {env.video_file_path}")

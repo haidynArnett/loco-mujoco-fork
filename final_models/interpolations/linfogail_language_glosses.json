@@ -1,0 +1,74 @@
+{
+  "method": "LInfoGAIL",
+  "source_prompts": {
+    "alpha_0": "walk normally",
+    "alpha_1": "march with high knees"
+  },
+  "description": "These are human-readable summaries of the linearly interpolated vectors after decoding them to gait attributes. They are not unique prompts produced by an inverse language model, and encoding these summaries is not guaranteed to reproduce the same vectors.",
+  "attribute_units": {
+    "cadence_spm": "steps/min",
+    "stride_len_m": "m",
+    "speed_m_s": "m/s",
+    "knee_max_deg": "degrees",
+    "hip_flex_max_deg": "degrees",
+    "clearance_cm": "cm",
+    "touchdown_speed_m_s": "m/s",
+    "elbow_bend_deg": "degrees",
+    "shoulder_swing_deg": "degrees",
+    "pelvis_pitch_deg": "degrees",
+    "stomp_score": "unitless"
+  },
+  "intermediates": [
+    {
+      "alpha": 0.25,
+      "text_gloss": "Mostly a normal walk, with a quicker cadence, slightly higher knee lift, more foot clearance, and some arm bend.",
+      "decoded_attributes": {
+        "cadence_spm": 92.4,
+        "stride_len_m": 1.0,
+        "speed_m_s": 0.7,
+        "knee_max_deg": 70.2,
+        "hip_flex_max_deg": 34.1,
+        "clearance_cm": 7.0,
+        "touchdown_speed_m_s": 0.4,
+        "elbow_bend_deg": 17.4,
+        "shoulder_swing_deg": 11.6,
+        "pelvis_pitch_deg": 2.4,
+        "stomp_score": 0.3
+      }
+    },
+    {
+      "alpha": 0.5,
+      "text_gloss": "A brisk, more march-like walk, with moderate knee lift, increased foot clearance, and noticeably bent arms.",
+      "decoded_attributes": {
+        "cadence_spm": 99.4,
+        "stride_len_m": 0.9,
+        "speed_m_s": 0.7,
+        "knee_max_deg": 76.3,
+        "hip_flex_max_deg": 39.7,
+        "clearance_cm": 8.9,
+        "touchdown_speed_m_s": 0.5,
+        "elbow_bend_deg": 29.6,
+        "shoulder_swing_deg": 12.3,
+        "pelvis_pitch_deg": 1.7,
+        "stomp_score": 0.5
+      }
+    },
+    {
+      "alpha": 0.75,
+      "text_gloss": "A march-leaning gait, with high knees, clear foot lift, strongly bent arms, and a fast cadence.",
+      "decoded_attributes": {
+        "cadence_spm": 106.5,
+        "stride_len_m": 0.9,
+        "speed_m_s": 0.7,
+        "knee_max_deg": 82.5,
+        "hip_flex_max_deg": 45.2,
+        "clearance_cm": 10.8,
+        "touchdown_speed_m_s": 0.5,
+        "elbow_bend_deg": 41.8,
+        "shoulder_swing_deg": 13.1,
+        "pelvis_pitch_deg": 1.0,
+        "stomp_score": 0.7
+      }
+    }
+  ]
+}

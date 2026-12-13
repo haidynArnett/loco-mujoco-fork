@@ -1,0 +1,22 @@
+# K-inspired H1 Neutral / March setting adapted to continuous language/attribute conditions.
+# It reuses the transferable reward, critic, and posterior-window settings; InfoGAIL's two-code info_coef and seed
+# are intentionally not copied because LInfoGAIL predicts an 11-dimensional continuous Gaussian condition.
+defaults:
+  - conf
+  - _self_
+
+experiment:
+  custom_traj_path: ../../../h1_style_data/data/h1_neutral_march_100hz_pinstraight.npz
+  total_timesteps: 100e6
+  info_ramp_start: 1300
+  info_ramp_updates: 700
+  wgan_gp: 10.0
+  wgan_gp_space: normalized
+  wgan_gp_norm_ind: [0, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+  disc_reward_center: true
+  speed_reward_coef: 5.0
+  post_obs_ind: [14, 17, 18, 19, 22, 23]
+  posterior_window: 15
+  post_window_stride: 10
+  post_window_center: true
+  post_mirror_perm: [3, 4, 5, 0, 1, 2]

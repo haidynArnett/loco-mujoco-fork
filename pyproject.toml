@@ -49,6 +49,15 @@ smpl = [
     "smplx @ git+https://github.com/ZhengyiLuo/smplx",
     "joblib",
 ]
+linfogail = [
+    "pandas",
+    "torch",
+    "torchvision",
+    "ftfy",
+    "regex",
+    "tqdm",
+    "clip @ git+https://github.com/openai/CLIP.git",
+]
 
 [project.urls]
 Homepage = "https://github.com/robfiras/loco-mujoco"
