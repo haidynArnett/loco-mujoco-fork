@@ -99,10 +99,11 @@ class InfoGAILJax(GAILJax):
 
         agent_conf = super().init_agent_conf(env, config)
 
-        # append the one-hot latent code to the actor and critic inputs
+        # append the one-hot latent code (with style_latent: the number z) to the actor and critic inputs
         obs_dim = env.info.observation_space.shape[0]
         n_codes = config.experiment.n_codes
-        code_ind = obs_dim + jnp.arange(n_codes)
+        style_on = cls._style_latent(config.experiment) is not None
+        code_ind = obs_dim + jnp.arange(1 if style_on else n_codes)
         network = agent_conf.network.clone(
             actor_obs_ind=jnp.concatenate([agent_conf.network.actor_obs_ind, code_ind]),
             critic_obs_ind=jnp.concatenate([agent_conf.network.critic_obs_ind, code_ind]))
@@ -113,7 +114,11 @@ class InfoGAILJax(GAILJax):
                                       use_running_mean_stand=True,
                                       squeeze_output=False)
 
-        return replace(agent_conf, network=network, posterior=posterior,
+        discriminator = agent_conf.discriminator
+        if style_on:
+            discriminator = discriminator.clone(output_dim=n_codes, squeeze_output=False)   # one critic head per style
+
+        return replace(agent_conf, network=network, discriminator=discriminator, posterior=posterior,
                        post_tx=cls._get_posterior_optimizer(config))
 
     @classmethod
@@ -131,8 +136,25 @@ class InfoGAILJax(GAILJax):
         )
 
     @staticmethod
-    def _augment_obs(obs, codes, n_codes):
-        return jnp.concatenate([obs, jax.nn.one_hot(codes, n_codes)], axis=-1)
+    def _style_latent(config):
+        # the value of z for each of the two styles (conf_lang.yaml), or None: the one-hot code of InfoGAIL
+        latent = getattr(config, "style_latent", None)
+        if latent is None:
+            return None
+        latent = np.asarray([float(z) for z in latent], dtype=np.float32)
+        assert config.n_codes == len(latent) == 2 and latent[0] < latent[1], \
+            f"style_latent needs n_codes = 2 and two increasing values, got {latent.tolist()}"
+        return latent
+
+    @staticmethod
+    def _augment_obs(obs, codes, n_codes, style_latent=None):
+        # policy input: the observation, then the one-hot code; with style_latent the number z (codes = z itself, or the
+        # index of a style)
+        if style_latent is None:
+            return jnp.concatenate([obs, jax.nn.one_hot(codes, n_codes)], axis=-1)
+        if not jnp.issubdtype(jnp.asarray(codes).dtype, jnp.floating):
+            codes = jnp.asarray(style_latent)[codes]
+        return jnp.concatenate([obs, codes[..., None]], axis=-1)
 
     @classmethod
     def _critic_scores(cls, obs, discriminator, disc_train_state):
@@ -478,12 +500,172 @@ class InfoGAILJax(GAILJax):
             print("critic window:", dwin_n, "frames,", dwin_s, "control steps apart |", len(ends), "expert clips,",
                   exp_win.shape[0], "expert windows of", disc_dim, "dims")
 
+        # optional style latent for language, default off (style_latent = null), see conf_lang.yaml. Unlike the options
+        # above it uses the style label of each expert clip (clip_styles).
+        # The policy gets one number z instead of the one-hot code: style_latent[0] asks for style 0, style_latent[1] for
+        # style 1, a value between them for a mix with the weights w = (1 - a, a), a = the share of style 1. With
+        # probability style_mix_prob an episode draws z uniformly between the two values, else it gets one of them.
+        # style_open = [first update, number of updates]: before the first update every episode asks for style 1; then the
+        # lower end of z moves linearly from style 1 to style 0. Without it the walks near style 0 start late: single frames
+        # of a quiet walk look like standing.
+        # - Critic: one output (head) per style. Each policy row is assigned to a style drawn from its w and paired with an
+        #   expert row of that style. The reward is the weighted sum of the heads' scores minus their batch means. The heads
+        #   are rescaled so that both change by the same amount between the two clips. The weights are
+        #   1/2 + sign(w - 1/2) |2 w - 1|^style_critic_power / 2. With a power above 1 the two heads count almost the same
+        #   between the styles: a score falls about linearly with the distance to its clip, so a sum with unequal weights is
+        #   always best at one of the two clips.
+        # - Posterior: trained on the policy's own windows with the commanded w as the target; it never sees the clips or
+        #   their labels. The info reward is -KL(w || Q), which is log Q(c|s) at the two styles.
+        # - Legs (style_degree_coef): each joint of style_degree_legs (observation dims, one list per leg) has a swing
+        #   (standard deviation) and a mean angle over the posterior's window, rescaled so that their averages over the
+        #   windows of the two styles' clips are 0 and 1 (one scale for both legs). With e = the mean squared distance of the
+        #   two numbers to style_degree_gain * a + style_degree_offset (one pair per joint of a leg), the reward is
+        #   coef * mean over the joints and over the widths style_degree_sigma of exp(-e / sigma^2).
+        # - Arms (style_arm_coef): the joints style_arm_ind are free inside the range they have in the clips (5th to 95th
+        #   percentile, interpolated with a). With d = the distance to that range in rad, the reward is coef * mean over the
+        #   joints and over the widths style_arm_sigma of exp(-d^2 / sigma^2).
+        # - Trunk (style_trunk_coef, style_trunk_sigma): the same for the forward lean of the pelvis.
+        # The leg, arm and trunk rewards enter minus their batch means, as the critic score does: both are positive and would
+        # otherwise also pay for merely staying upright.
+        style_latent = cls._style_latent(config)
+        style_on = style_latent is not None
+        if style_on:
+            assert disc_center and win_n > 1 and win_center and post_ind is not None and config.wgan_gp > 0 and \
+                not dwin_on and not wc_on, "style_latent needs the critic and posterior settings of conf_K"
+            clip_styles = np.array([int(c) for c in config.clip_styles])
+            clip_rows = np.diff(np.asarray(env.th.traj.data.split_points)) - 1   # a clip of L frames gives L - 1 rows
+            assert len(clip_styles) == len(clip_rows) and set(clip_styles) == {0, 1}, \
+                f"clip_styles needs one style (0 or 1) for each of the {len(clip_rows)} expert clips, got {clip_styles}"
+            assert 0 <= config.style_mix_prob <= 1, "style_mix_prob must be between 0 and 1"
+            s_obs = np.asarray(expert_dataset.observations, dtype=np.float64).reshape((-1, obs_dim))
+            s_next = np.asarray(expert_dataset.next_observations, dtype=np.float64).reshape((-1, obs_dim))
+            assert len(s_obs) == clip_rows.sum(), "clip_styles: the expert rows do not match the clips"
+            exp_style = np.repeat(clip_styles, clip_rows)
+            exp_rows = np.argsort(exp_style, kind="stable")   # the rows of style 0, then those of style 1
+            exp_count = np.bincount(exp_style)
+            exp_first = np.cumsum(exp_count) - exp_count
+
+            def _expert_rows(key, styles):
+                # index of a random expert row of each given style
+                k = jax.random.randint(key, styles.shape, 0, jnp.asarray(exp_count)[styles])
+                return jnp.asarray(exp_rows)[jnp.asarray(exp_first)[styles] + k]
+
+            def _style_weights(z):
+                a = (z - style_latent[0]) / (style_latent[1] - style_latent[0])
+                return jnp.stack([1.0 - a, a], axis=-1)
+
+            critic_power = float(getattr(config, "style_critic_power", 1.0))
+
+            def _critic_weights(w):
+                d = 2.0 * w - 1.0
+                return w if critic_power == 1.0 else 0.5 + 0.5 * jnp.sign(d) * jnp.abs(d) ** critic_power
+
+            def _head_scale(critic_state):
+                # (2,): mean gap / gap of each head, gap = its mean score on its own clips minus that on the other clips
+                e = cls._critic_scores(jnp.asarray(s_obs, dtype=jnp.float32), discriminator, critic_state)
+                own = jnp.asarray(exp_style)[:, None] == jnp.arange(2)[None]
+                gap = jnp.sum(e * own, axis=0) / exp_count - jnp.sum(e * ~own, axis=0) / exp_count[::-1]
+                gap = jnp.maximum(gap, 1e-3)
+                return jnp.clip(jnp.mean(gap) / gap, 0.5, 2.0)
+
+            def _kernel(sq_dist, sigmas):
+                return sum(jnp.exp(-sq_dist / sigma ** 2) for sigma in sigmas) / len(sigmas)
+
+            # legs: scale of the features, from the expert's windows (cut inside each clip like the policy's)
+            leg_coef = float(getattr(config, "style_degree_coef", 0.0) or 0.0)
+            leg_gain = float(config.style_degree_gain)
+            leg_offset = np.array([[float(x) for x in pair] for pair in config.style_degree_offset], dtype=np.float32)
+            leg_sigma = [float(x) for x in config.style_degree_sigma]
+            assert all(int(i) in post_ind for leg in config.style_degree_legs for i in leg), \
+                "style_degree_legs must be a subset of post_obs_ind"
+            leg_pos = np.array([[post_ind.tolist().index(int(i)) for i in leg] for leg in config.style_degree_legs])
+            leg_win = [[], []]
+            for end, rows, style in zip(np.cumsum(clip_rows), clip_rows, clip_styles):
+                clip = _post_in(np.concatenate([s_obs[end - rows:end], s_next[end - 1:end]], axis=0))
+                w = clip[np.arange(len(clip) - win_len + 1)[:, None] + win_s * np.arange(win_n)[None, :]]
+                leg_win[style].append(np.stack([w.std(axis=1)[:, leg_pos], w.mean(axis=1)[:, leg_pos]], axis=-1))
+            # (1, joints, 2): the mean over the windows of a style, then over the legs
+            leg_ref = [np.concatenate(x, axis=0).mean(axis=0).mean(axis=0, keepdims=True) for x in leg_win]
+            leg_0, leg_span = leg_ref[0].astype(np.float32), (leg_ref[1] - leg_ref[0]).astype(np.float32)
+
+            def _leg_features(win, last):
+                # centred windows (..., win_n * feat_dim) and their last frame before centring (..., feat_dim) ->
+                # (..., legs, joints, 2): swing and mean angle, rescaled
+                w = win.reshape(win.shape[:-1] + (win_n, feat_dim))
+                swing = jnp.sqrt(jnp.mean(jnp.square(w), axis=-2))[..., leg_pos]
+                angle = (last - w[..., -1, :])[..., leg_pos]
+                return (jnp.stack([swing, angle], axis=-1) - leg_0) / leg_span
+
+            # arms: their range in the clips of each style, (2, joints)
+            arm_coef = float(getattr(config, "style_arm_coef", 0.0) or 0.0)
+            arm_ind = np.array([int(i) for i in config.style_arm_ind])
+            arm_sigma = [float(x) for x in config.style_arm_sigma]
+            arm_lo, arm_hi = (np.stack([np.percentile(s_obs[exp_style == c][:, arm_ind], p, axis=0)
+                                        for c in (0, 1)]).astype(np.float32) for p in (5, 95))
+
+            # trunk: range of the forward lean in the clips of each style, (2,)
+            trunk_coef = float(getattr(config, "style_trunk_coef", 0.0) or 0.0)
+            trunk_sigma = [float(x) for x in config.style_trunk_sigma]
+
+            def _lean(obs, xp=jnp):
+                # rad, from the pelvis quaternion (w, x, y, z) in the observation
+                qw, qx, qy, qz = (obs[..., int(i)] for i in getattr(config, "speed_reward_quat_ind", [1, 2, 3, 4]))
+                return xp.arcsin(xp.clip(2 * (qw * qy - qz * qx), -1.0, 1.0))
+
+            lean_lo, lean_hi = (np.array([np.percentile(_lean(s_obs[exp_style == c], np), p) for c in (0, 1)],
+                                         dtype=np.float32) for p in (5, 95))
+            print("style latent: z =", style_latent.tolist(), "| mixed episodes", config.style_mix_prob,
+                  "| expert rows per style", exp_count.tolist(), "\n  legs: swing and mean angle (rad) of style 0",
+                  leg_ref[0][0].round(3).tolist(), "style 1", leg_ref[1][0].round(3).tolist(),
+                  "\n  arms: range (degrees) of style 0", np.degrees([arm_lo[0], arm_hi[0]]).round().tolist(),
+                  "style 1", np.degrees([arm_lo[1], arm_hi[1]]).round().tolist(),
+                  "\n  trunk: forward lean (degrees) of style 0", np.degrees([lean_lo[0], lean_hi[0]]).round(1).tolist(),
+                  "style 1", np.degrees([lean_lo[1], lean_hi[1]]).round(1).tolist())
+
+            def _style_log(u, a, q1, legs, ok, arms):
+                # what the policy does for each range of a: the two leg numbers should be near their target
+                u = int(np.asarray(u).ravel()[0])
+                if u >= 3 and u % 50:
+                    return
+                a, q1, legs, ok, arms = (np.asarray(x) for x in (a, q1, legs, ok, arms))
+                bins = [("0", a == 0), ("0-1/3", (a > 0) & (a < 1 / 3)), ("1/3-2/3", (a >= 1 / 3) & (a < 2 / 3)),
+                        ("2/3-1", (a >= 2 / 3) & (a < 1)), ("1", a == 1)]
+                print(f"== style: update {u} | a: Q(style 1), leg swing, leg angle, arm distance (degrees) | " + " | ".join(
+                    f"{name}: {q1[m].mean():.2f} {legs[m & ok][..., 0].mean():.2f} {legs[m & ok][..., 1].mean():.2f} "
+                    f"{np.degrees(arms[m].mean()):.0f}" for name, m in bins if (m & ok).any()), flush=True)
+
+        def _draw_codes(key, step=0):
+            # the command of every env: a random code, or with style_latent a value of z (step: optimizer steps of the policy)
+            if not style_on:
+                return jax.random.randint(key, (config.num_envs,), 0, n_codes)
+            k_mix, k_end, k_z = jax.random.split(key, 3)
+            ends = jnp.asarray(style_latent)[jax.random.randint(k_end, (config.num_envs,), 0, n_codes)]
+            between = jax.random.uniform(k_z, (config.num_envs,), minval=style_latent[0], maxval=style_latent[1])
+            z = jnp.where(jax.random.uniform(k_mix, (config.num_envs,)) < config.style_mix_prob, between, ends)
+            z_open = getattr(config, "style_open", None)
+            if z_open is None:
+                return z
+            update = step / (config.num_minibatches * config.update_epochs)
+            opened = jnp.clip((update - float(z_open[0])) / float(z_open[1]), 0.0, 1.0)
+            return style_latent[1] - (style_latent[1] - z) * opened
+
         # optional surrogate speed reward (reward augmentation, InfoGAIL Sec. 3.2), default off:
         # speed_reward_coef * exp(-((v_bar - target) / sigma)^2), v_bar = pelvis velocity along the pelvis heading,
         # smoothed per episode (exponential moving average, time constant speed_reward_tau seconds). The target
         # defaults to the mean forward speed of all expert observations (both styles together, no labels).
         speed_coef = float(getattr(config, "speed_reward_coef", 0.0) or 0.0)
         speed_on = speed_coef > 0
+        # speed_reward_start: weight of the speed reward before the ramp of the info reward; it moves to speed_reward_coef
+        # with that ramp (a high weight from the start favours quick small steps). Default: speed_reward_coef all the time.
+        speed_start = getattr(config, "speed_reward_start", None)
+        assert speed_start is None or ramp_start is not None, "speed_reward_start needs info_ramp_start"
+
+        def _speed_weight(step):
+            if speed_start is None:
+                return speed_coef
+            update = step // (config.num_minibatches * config.update_epochs)
+            return float(speed_start) + (speed_coef - float(speed_start)) * jnp.clip((update - ramp_start) / ramp_len, 0.0, 1.0)
+
         if speed_on:
             sp_quat = [int(i) for i in getattr(config, "speed_reward_quat_ind", [1, 2, 3, 4])]
             sp_vel = [int(i) for i in getattr(config, "speed_reward_vel_ind", [24, 25])]
@@ -574,7 +756,7 @@ class InfoGAILJax(GAILJax):
 
         if train_state is None:
             rng, _rng1, _rng2, _rng3 = jax.random.split(rng, 4)
-            network_params = network.init(_rng1, jnp.zeros(obs_dim + n_codes))
+            network_params = network.init(_rng1, jnp.zeros(obs_dim + (1 if style_on else n_codes)))
             discrim_params = discriminator.init(_rng2, jnp.zeros(disc_dim))
             post_params = posterior.init(_rng3, jnp.zeros(q_net_dim))
 
@@ -626,7 +808,7 @@ class InfoGAILJax(GAILJax):
         # latent codes are sampled uniformly per env; a new code is drawn one step after an episode ends, so that
         # the (final observation, old code) pair used for value bootstrapping stays consistent
         rng, _rng = jax.random.split(rng)
-        codes = jax.random.randint(_rng, (config.num_envs,), 0, n_codes)
+        codes = _draw_codes(_rng)
         pending_reset = jnp.zeros(config.num_envs, dtype=bool)
 
         train_state_buffer = TrainStateBuffer.create(train_state, config.validation.num)
@@ -644,7 +826,7 @@ class InfoGAILJax(GAILJax):
                 spd_carry = spd_carry[:n_spd]
 
                 rng, _rng = jax.random.split(rng)
-                obs_aug = cls._augment_obs(last_obs, codes, n_codes)
+                obs_aug = cls._augment_obs(last_obs, codes, n_codes, style_latent)
                 y, updates = network.apply({'params': train_state.params,
                                             'run_stats': train_state.run_stats},
                                            obs_aug, mutable=["run_stats"])
@@ -663,7 +845,7 @@ class InfoGAILJax(GAILJax):
                 )
 
                 rng, _rng = jax.random.split(rng)
-                new_codes = jax.random.randint(_rng, codes.shape, 0, n_codes)
+                new_codes = _draw_codes(_rng, train_state.step)
                 codes = jnp.where(pending_reset, new_codes, codes)
                 hist_restart = pending_reset   # the code switches after this step: a new history starts with obsv
                 pending_reset = done.astype(bool)
@@ -730,27 +912,45 @@ class InfoGAILJax(GAILJax):
             spd_batch = spd_batch[:n_spd]
             y, _ = network.apply({'params': train_state.params,
                                   'run_stats': train_state.run_stats},
-                                 cls._augment_obs(last_obs, codes, n_codes), mutable=["run_stats"])
+                                 cls._augment_obs(last_obs, codes, n_codes, style_latent), mutable=["run_stats"])
             pi, last_val = y
 
             # REWARDS: WGAN critic score + log posterior of the code that generated the visited state
             obs_raw = traj_batch.obs[..., :obs_dim]
-            traj_codes = jnp.argmax(traj_batch.obs[..., obs_dim:], axis=-1)
+            if style_on:
+                traj_w = _style_weights(traj_batch.obs[..., obs_dim])   # (num_steps, num_envs, 2)
+                flat_w = traj_w.reshape((-1, n_codes))
+            else:
+                traj_codes = jnp.argmax(traj_batch.obs[..., obs_dim:], axis=-1)
             flat_obs = obs_raw.reshape((-1, obs_dim))
             if dwin_on:
                 flat_disc = crit_batch[0].reshape((-1, disc_dim))
                 win_ok = crit_batch[1].reshape(-1)
             else:
                 flat_disc = flat_obs
-            scores = cls._critic_scores(flat_disc, discriminator, disc_train_state).reshape(traj_batch.reward.shape)
+            scores = cls._critic_scores(flat_disc, discriminator, disc_train_state)
+            if style_on:
+                # every head minus its (weighted) batch mean, then the weighted sum of the heads
+                crit_w = _critic_weights(flat_w)
+                head_mean = jnp.sum(scores * crit_w, axis=0) / jnp.maximum(jnp.sum(crit_w, axis=0), 1e-6)
+                scores = jnp.sum((scores - head_mean) * crit_w * _head_scale(disc_train_state), axis=-1)
+            scores = scores.reshape(traj_batch.reward.shape)
             if dwin_on:
                 # windows that are not real get the mean score of the real ones
                 ok = win_ok.reshape(scores.shape)
                 scores = jnp.where(ok, scores, jnp.sum(jnp.where(ok, scores, 0.0)) / jnp.maximum(jnp.sum(ok), 1))
             q_in = q_batch.reshape((-1, post_dim)) if win_n > 1 else _post_in(flat_obs)
-            log_q = cls._log_posterior(_q_net_in(q_in), traj_codes.reshape(-1), posterior,
-                                       post_train_state).reshape(traj_batch.reward.shape)
-            if disc_center:
+            if style_on:
+                q_logits, _ = posterior.apply({'params': post_train_state.params,
+                                               'run_stats': post_train_state.run_stats},
+                                              _q_net_in(q_in), mutable=["run_stats"])
+                q_log = jax.nn.log_softmax(q_logits, axis=-1)
+                log_q = jnp.sum(flat_w * q_log + jax.scipy.special.entr(flat_w),
+                                axis=-1).reshape(traj_batch.reward.shape)   # -KL(w || Q)
+            else:
+                log_q = cls._log_posterior(_q_net_in(q_in), traj_codes.reshape(-1), posterior,
+                                           post_train_state).reshape(traj_batch.reward.shape)
+            if disc_center and not style_on:   # with style_latent the score is centred above
                 disc_reward = config.disc_reward_scale * (scores - jnp.mean(scores)) + config.reward_bias
             else:
                 disc_reward = config.disc_reward_scale * scores + config.reward_bias
@@ -758,8 +958,30 @@ class InfoGAILJax(GAILJax):
                        (1 - config.proportion_env_reward) * disc_reward +
                        _info_weight(train_state.step) * log_q)
             if speed_on:
-                speed_rew = speed_coef * jnp.exp(-jnp.square((spd_batch[0] - sp_target) / sp_sigma))
+                speed_rew = _speed_weight(train_state.step) * jnp.exp(-jnp.square((spd_batch[0] - sp_target) / sp_sigma))
                 rewards = rewards + speed_rew
+            if style_on:
+                share = traj_w[..., 1]
+                legs = _leg_features(q_batch, _post_in(obs_raw))   # (num_steps, num_envs, legs, joints, 2)
+                leg_target = leg_gain * share[..., None, None, None] + leg_offset
+                leg_err = jnp.mean(jnp.square(legs - leg_target), axis=-1)
+                leg_rew = jnp.mean(_kernel(leg_err, leg_sigma), axis=(-2, -1))
+                # windows that still hold the padding of an episode start get the mean reward of the real ones
+                leg_ok = jnp.any(q_batch[..., :feat_dim] != q_batch[..., feat_dim:2 * feat_dim], axis=-1)
+                leg_rew = jnp.where(leg_ok, leg_rew, jnp.sum(jnp.where(leg_ok, leg_rew, 0.0)) /
+                                    jnp.maximum(jnp.sum(leg_ok), 1))
+                q_arm = obs_raw[..., arm_ind]
+                lo, hi = ((1 - share[..., None]) * x[0] + share[..., None] * x[1] for x in (arm_lo, arm_hi))
+                arm_dist = jnp.maximum(jnp.maximum(lo - q_arm, q_arm - hi), 0.0)
+                arm_rew = jnp.mean(_kernel(jnp.square(arm_dist), arm_sigma), axis=-1)
+                lean = _lean(obs_raw)
+                lo, hi = ((1 - share) * x[0] + share * x[1] for x in (lean_lo, lean_hi))
+                lean_dist = jnp.maximum(jnp.maximum(lo - lean, lean - hi), 0.0)
+                trunk_rew = trunk_coef * _kernel(jnp.square(lean_dist), trunk_sigma)
+                rewards = rewards + leg_coef * (leg_rew - jnp.mean(leg_rew)) + arm_coef * (arm_rew - jnp.mean(arm_rew))
+                rewards = rewards + trunk_rew - jnp.mean(trunk_rew)
+                jax.debug.callback(_style_log, train_state.step // (config.num_minibatches * config.update_epochs),
+                                   share, jnp.exp(q_log[:, 1]).reshape(share.shape), legs, leg_ok, arm_dist)
             if lift_on:
                 lift_rew = lift_coef * jnp.clip(lift_batch[0] / lift_floor, 0.0, 1.0)
                 rewards = rewards + lift_rew
@@ -886,11 +1108,14 @@ class InfoGAILJax(GAILJax):
             def _update_discriminator(carry, unused):
                 disc_train_state, rng = carry
 
-                def _critic_loss(params, disc_train_state, inputs, gp_rng):
+                def _critic_loss(params, disc_train_state, inputs, gp_rng, styles=None):
                     scores, updates = discriminator.apply({'params': params,
                                                            'run_stats': disc_train_state.run_stats},
                                                           inputs, mutable=["run_stats"])
                     disc_train_state = disc_train_state.replace(run_stats=updates["run_stats"])
+                    if style_on:
+                        # inputs = policy rows, then their expert rows; each pair uses the head of its style
+                        scores = jnp.take_along_axis(scores, jnp.concatenate([styles, styles])[:, None], axis=-1)[:, 0]
                     plcy_scores = scores[:config.disc_minibatch_size]
                     exp_scores = scores[config.disc_minibatch_size:]
                     loss = jnp.mean(plcy_scores) - jnp.mean(exp_scores)
@@ -900,11 +1125,12 @@ class InfoGAILJax(GAILJax):
                         eps = jax.random.uniform(gp_rng, (n, 1))
                         mix = eps * inputs[n:] + (1.0 - eps) * inputs[:n]
 
-                        def _score(x):
+                        def _score(x, style=None):
                             s, _ = discriminator.apply({'params': params, 'run_stats': updates["run_stats"]},
                                                        x[None], mutable=["run_stats"])
-                            return jnp.sum(s)
-                        grad_x = jax.vmap(jax.grad(_score))(mix)
+                            return jnp.sum(s) if style is None else s.reshape(-1)[style]
+                        grad_x = (jax.vmap(jax.grad(_score))(mix, styles) if style_on
+                                  else jax.vmap(jax.grad(_score))(mix))
                         if gp_space == "normalized":
                             # dD/dx_norm = dD/dx * sd, sd = the critic's running input scale
                             gp_sd = jnp.sqrt(updates["run_stats"]["RunningMeanStd_0"]["var"] + 1e-8)
@@ -927,6 +1153,13 @@ class InfoGAILJax(GAILJax):
                                             replace=True, p=p_ok / jnp.sum(p_ok))
                     plcy_input = flat_disc[idx]
                     demo_input = _get_one_batch(exp_win, config.disc_minibatch_size, _rng2)
+                elif style_on:
+                    # every policy row gets a style drawn from its weights and a random expert row of that style
+                    idx = jax.random.randint(_rng1, (config.disc_minibatch_size,), 0, flat_obs.shape[0])
+                    styles = (jax.random.uniform(jax.random.fold_in(_rng1, 1), idx.shape) < flat_w[idx, 1]
+                              ).astype(jnp.int32)
+                    plcy_input = flat_obs[idx]
+                    demo_input = expert_dataset.observations[_expert_rows(_rng2, styles)]
                 else:
                     plcy_input = _get_one_batch(flat_obs, config.disc_minibatch_size, _rng1)
                     demo_input = _get_one_batch(expert_dataset.observations, config.disc_minibatch_size, _rng2)
@@ -934,7 +1167,7 @@ class InfoGAILJax(GAILJax):
 
                 grad_fn = jax.value_and_grad(_critic_loss, has_aux=True)
                 (_, (disc_train_state, plcy_scores, exp_scores)), grads = grad_fn(
-                    disc_train_state.params, disc_train_state, inputs, gp_rng)
+                    disc_train_state.params, disc_train_state, inputs, gp_rng, styles if style_on else None)
                 disc_train_state = disc_train_state.apply_gradients(grads=grads)
 
                 if wgan_gp <= 0:
@@ -1000,6 +1233,12 @@ class InfoGAILJax(GAILJax):
                                                        'run_stats': post_train_state.run_stats},
                                                       inputs, mutable=["run_stats"])
                     log_probs = jax.nn.log_softmax(logits, axis=-1)
+                    if style_on:
+                        # labels = the style weights w; the accuracy counts the rows at the two style values
+                        loss = -jnp.mean(jnp.sum(labels * log_probs, axis=-1))
+                        end = (jnp.max(labels, axis=-1) == 1.0).astype(jnp.float32)
+                        hit = jnp.argmax(logits, axis=-1) == jnp.argmax(labels, axis=-1)
+                        return loss, (updates["run_stats"], jnp.sum(hit * end) / jnp.maximum(jnp.sum(end), 1.0))
                     loss = -jnp.mean(jnp.take_along_axis(log_probs, labels[:, None], axis=-1))
                     acc = jnp.mean(jnp.argmax(logits, axis=-1) == labels)
                     return loss, (updates["run_stats"], acc)
@@ -1007,7 +1246,7 @@ class InfoGAILJax(GAILJax):
                 rng, _rng = jax.random.split(rng)
                 idx = jax.random.randint(_rng, (config.post_minibatch_size,), 0, flat_obs.shape[0])
                 inputs = q_in[idx] if win_n > 1 else _post_in(flat_obs[idx])
-                labels = traj_codes.reshape(-1)[idx]
+                labels = flat_w[idx] if style_on else traj_codes.reshape(-1)[idx]
                 if post_noise > 0:
                     rng, _rng_noise = jax.random.split(rng)
                     inputs = inputs + post_noise_sd * jax.random.normal(_rng_noise, inputs.shape, dtype=inputs.dtype)
@@ -1046,14 +1285,14 @@ class InfoGAILJax(GAILJax):
 
             def _evaluation_step():
                 # evaluation envs cycle through the latent codes
-                eval_codes = jnp.arange(config.validation.num_envs) % n_codes
+                eval_codes = jnp.arange(config.validation.num_envs) % n_codes   # with style_latent: indices of the styles
 
                 def _eval_env(carry, unused):
                     train_state, env_state, last_obs, rng = carry
                     rng, _rng = jax.random.split(rng)
                     y, updates = train_state.apply_fn({'params': train_state.params,
                                                        'run_stats': train_state.run_stats},
-                                                      cls._augment_obs(last_obs, eval_codes, n_codes),
+                                                      cls._augment_obs(last_obs, eval_codes, n_codes, style_latent),
                                                       mutable=["run_stats"])
                     pi, _ = y
                     train_state = train_state.replace(run_stats=updates['run_stats'])
@@ -1119,23 +1358,32 @@ class InfoGAILJax(GAILJax):
                     n_envs: int, n_steps=None, render=True,
                     record=False, rng=None, deterministic=False,
                     use_mujoco=False, wrap_env=True,
-                    train_state_seed=None, code=None):
+                    train_state_seed=None, code=None, z=None):
         """
         Play the policy. If code is None, env i uses latent code i % n_codes, otherwise all envs use the given code.
+        With style_latent a code is the index of a style; z (a number between the two values of style_latent) asks for a
+        mix of the styles instead.
         """
 
         config = agent_conf.config.experiment
         n_codes = config.n_codes
+        style_latent = cls._style_latent(config)
 
         if use_mujoco:
             assert n_envs == 1, "Only one mujoco env can be run at a time."
-        if code is not None:
-            assert 0 <= code < n_codes, f"code must be in [0, {n_codes})."
+        if z is not None:
+            assert code is None and style_latent is not None, "z needs an agent trained with style_latent, and no code"
+            assert style_latent[0] <= z <= style_latent[1], f"z must be in {style_latent.tolist()}"
+            code = float(z)   # _augment_obs takes a number as z, an integer as the index of a style
+        elif code is not None:
+            assert code == int(code) and 0 <= code < n_codes, f"code must be an integer in [0, {n_codes})."
+            code = int(code)
 
         def sample_actions(ts, obs, codes, _rng):
             y, updates = agent_conf.network.apply({'params': ts.params,
                                                    'run_stats': ts.run_stats},
-                                                  cls._augment_obs(obs, codes, n_codes), mutable=["run_stats"])
+                                                  cls._augment_obs(obs, codes, n_codes, style_latent),
+                                                  mutable=["run_stats"])
             ts = ts.replace(run_stats=updates['run_stats'])
             pi, _ = y
             a = pi.sample(seed=_rng)
@@ -1204,7 +1452,7 @@ class InfoGAILJax(GAILJax):
                            agent_state: InfoGAILAgentState,
                            n_steps=None, render=True,
                            record=False, rng=None, deterministic=False,
-                           train_state_seed=None, code=None):
+                           train_state_seed=None, code=None, z=None):
 
         cls.play_policy(env, agent_conf, agent_state, 1, n_steps, render, record, rng, deterministic,
-                        True, False, train_state_seed, code)
+                        True, False, train_state_seed, code, z)

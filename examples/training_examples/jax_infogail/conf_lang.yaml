@@ -1,0 +1,26 @@
+# Language-ready InfoGAIL: conf_K plus the values below. The policy gets one number z instead of the code: -1 = Neutral,
+# +1 = March, between them a mix of the two. A text head turns a sentence into z.
+# Run from this folder: python experiment.py --config-name conf_lang
+defaults:
+  - conf_K
+  - _self_
+
+experiment:
+  style_latent: [-1.0, 1.0]      # z of style 0 and of style 1; turns the method on
+  clip_styles: [0, 1]            # style of each clip in the data file (Neutral, March)
+  style_mix_prob: 0.5            # share of the episodes with z drawn between the two values
+  style_open: [700, 600]         # only March before update 700, all of z from update 1300 on
+  style_critic_power: 3.0        # between the styles both critic heads count almost the same
+  speed_reward_start: 2.0        # weight of the speed reward (same target speed for every z) before the info reward starts ...
+  speed_reward_coef: 5.0         # ... and when the info reward has its full weight
+  style_degree_coef: 8.0         # legs: swing and mean angle follow z ...
+  style_degree_legs: [[14, 17], [19, 22]]   # ... for hip flexion and knee of each leg ...
+  style_degree_gain: 1.25        # ... with a target a little above z, because the policy stays below it ...
+  style_degree_offset: [[0.2, 0.0], [0.5, 0.0]]   # ... and more swing at every z, for the same reason: [swing, mean angle] of hip and knee ...
+  style_degree_sigma: [0.5, 1.5]   # ... a narrow and a wide kernel
+  style_arm_coef: 4.0            # arms: stay in the range they have in the clips ...
+  style_arm_ind: [6, 7, 8, 9, 10, 11, 12, 13]   # ... shoulders and elbows ...
+  style_arm_sigma: [0.25, 1.0]   # ... widths in rad
+  style_trunk_coef: 2.0          # trunk: the forward lean stays in the range it has in the clips ...
+  style_trunk_sigma: [0.05, 0.2]   # ... widths in rad
+  seed_offset: 130               # seed s13
