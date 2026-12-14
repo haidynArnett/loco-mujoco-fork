@@ -801,6 +801,10 @@ def setup(args):
     env = build_env(agent.config, traj)
     info = env_info(env)
     in_dim = int(np.asarray(agent.run_stats['RunningMeanStd_0']['mean']).shape[-1])
+    if isinstance(agent.params, dict) and 'text_encoder' in agent.params:
+        # CLIPEncoderSupervisionJax: RunningMeanStd_0 covers the observation only; the condition enters through the
+        # learned Dense 'text_encoder', whose kernel is (condition width, encoder_dim)
+        in_dim += int(np.asarray(agent.params['text_encoder']['kernel']).shape[0])
     cond_dim = in_dim - info['obs_dim']
     if cond_dim < 0:
         raise RuntimeError(f"policy input {in_dim} < env observation {info['obs_dim']}: wrong env config?")

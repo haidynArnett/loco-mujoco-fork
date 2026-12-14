@@ -5,4 +5,5 @@ from .gail_jax import GAILJax
 from .infogail_jax import InfoGAILJax
 from .linfogail_jax import LInfoGAILJax
 from .clip_supervision_jax import CLIPSupervisionJax
+from .clip_encoder_supervision_jax import CLIPEncoderSupervisionJax
 from .amp_jax import AMPJax

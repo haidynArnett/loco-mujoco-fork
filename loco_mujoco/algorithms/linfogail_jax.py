@@ -1,5 +1,6 @@
+import os
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Any
 
 import numpy as np
@@ -113,6 +114,19 @@ class LInfoGAILJax(GAILJax):
     _agent_state = LInfoGAILAgentState
 
     @classmethod
+    def build_train_fn(cls, env, agent_conf, mh=None, checkpoint_every=None, checkpoint_dir=None):
+        """checkpoint_every (environment steps) + checkpoint_dir: also save the agent and the training curve so far
+        to checkpoint_dir/step_<N>M/ during training (single seed only)."""
+        return lambda rng_key: cls._train_fn(rng_key, env, agent_conf, mh=mh, checkpoint_every=checkpoint_every,
+                                             checkpoint_dir=checkpoint_dir)
+
+    @classmethod
+    def build_resume_train_fn(cls, env, agent_conf, mh=None, checkpoint_every=None, checkpoint_dir=None):
+        return lambda rng_key, agent_state: cls._train_fn(rng_key, env, agent_conf, agent_state, mh=mh,
+                                                          checkpoint_every=checkpoint_every,
+                                                          checkpoint_dir=checkpoint_dir)
+
+    @classmethod
     def init_agent_conf(cls, env, config):
 
         if hasattr(config.experiment, "len_obs_history"):
@@ -201,7 +215,8 @@ class LInfoGAILJax(GAILJax):
     def _train_fn(cls, rng, env,
                   agent_conf: LInfoGAILAgentConf,
                   agent_state: LInfoGAILAgentState = None,
-                  mh: MetricsHandler = None):
+                  mh: MetricsHandler = None,
+                  checkpoint_every=None, checkpoint_dir=None):
 
         config, network, discriminator, posterior, tx, disc_tx, post_tx, expert_dataset = \
             (agent_conf.config.experiment, agent_conf.network, agent_conf.discriminator, agent_conf.posterior,
@@ -272,6 +287,27 @@ class LInfoGAILJax(GAILJax):
         expert_conditions = jnp.asarray(expert_conditions, dtype=jnp.float32)
         if expert_conditions.ndim != 2 or expert_conditions.shape != (expert_dataset.observations.shape[0], style_dim):
             raise ValueError("expert_conditions must have shape (n_expert_observations, style_dim).")
+
+        # Periodic checkpoints from inside the training loop: the host keeps every update's metrics, and every
+        # checkpoint_updates updates writes the agent plus the curve so far to checkpoint_dir/step_<N>M/.
+        checkpoint_updates = None
+        if checkpoint_every:
+            assert checkpoint_dir is not None, "checkpoint_every needs checkpoint_dir"
+            assert int(config.n_seeds) == 1, "checkpoint_every supports single-seed runs only (n_seeds: 1)"
+            steps_per_update = config.num_steps * config.num_envs
+            checkpoint_updates = max(1, int(round(float(checkpoint_every) / steps_per_update)))
+            metric_history = []
+
+            def _record_metrics(m):
+                metric_history.append({f.name: np.asarray(getattr(m, f.name)) for f in fields(m)})
+
+            def _save_checkpoint(update, ts, dts, pts):
+                folder = os.path.join(checkpoint_dir, f"step_{round(int(update) * steps_per_update / 1e6):03d}M")
+                os.makedirs(folder, exist_ok=True)
+                cls.save_agent(folder, agent_conf, cls._agent_state(train_state=ts, disc_train_state=dts,
+                                                                    post_train_state=pts))
+                np.savez(os.path.join(folder, "training_metrics.npz"),
+                         **{k: np.stack([h[k] for h in metric_history]) for k in metric_history[0]})
 
         def _sample_conditions(key, n):
             inds = jax.random.randint(key, (n,), 0, condition_pool.shape[0])
@@ -658,6 +694,14 @@ class LInfoGAILJax(GAILJax):
             train_state_buffer = jax.lax.cond(counter % config.validation_interval == 0,
                                               lambda x, y: TrainStateBuffer.add(x, y),
                                               lambda x, y: x, train_state_buffer, train_state)
+
+            if checkpoint_updates is not None:
+                # ordered: a checkpoint's curve contains every update up to and including it
+                jax.debug.callback(_record_metrics, metric, ordered=True)
+                jax.lax.cond(counter % checkpoint_updates == 0,
+                             lambda: jax.debug.callback(_save_checkpoint, counter, train_state, disc_train_state,
+                                                        post_train_state, ordered=True),
+                             lambda: None)
 
             runner_state = (train_state, disc_train_state, post_train_state, env_state, last_obs, conditions,
                             pending_reset, train_state_buffer, rng)
