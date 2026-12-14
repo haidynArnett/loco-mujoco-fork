@@ -1,0 +1,3 @@
+- experiment.total_timesteps=1.5e6
+- experiment.record_video=false
+- experiment.validation.active=false

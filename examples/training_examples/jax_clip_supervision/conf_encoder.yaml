@@ -1,0 +1,9 @@
+# conf_K with a learned text encoder: the 512-d CLIP caption embedding goes through a learned Dense(512 -> encoder_dim)
+# (one in the policy/value network, one in the critic) instead of being fed in raw.
+defaults:
+  - conf_K
+  - _self_
+
+experiment:
+  algorithm: CLIPEncoderSupervisionJax
+  encoder_dim: 16

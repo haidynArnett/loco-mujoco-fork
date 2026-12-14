@@ -28,6 +28,8 @@ experiment:
   custom_traj_path: ../../../h1_style_data/data/h1_neutral_march_100hz_straight.npz
   # Optional saved agent checkpoint; when set, training continues from its full state.
   resume_path: null
+  # Render a short video of the final policy (run_checkpoints.sh turns this off for its chunks).
+  record_video: true
   clip_model: ViT-B/32
   source_fps: 30.0
   task_factory:
@@ -69,7 +71,8 @@ experiment:
   proportion_env_reward: 0.0 # 0.0 means the policy receives no environment reward, just used for evaluation!
   n_disc_epochs: 10
   # condition: frozen CLIP embedding of each stride's caption (no gait attributes)
-  style_dim: 512             # frozen CLIP ViT-B/32 caption embedding
+  style_dim: 512             # frozen CLIP ViT-B/32 caption embedding; set to condition_dim when that is used
+  condition_dim: null        # null: raw 512-d CLIP embedding; a number: compress it with PCA to that many dimensions
   posterior_window: 14
   info_coef: 0.0             # forced to 0 by CLIPSupervisionJax: no posterior reward
   info_ramp_start: null      # optional update at which the information reward starts ramping up
@@ -112,6 +115,7 @@ experiment:
   normalize_env: true
   debug: false
   progress_bar: true         # tqdm bar over updates (host callback each update)
+  checkpoint_every: null     # e.g. 5e6: also save agent + curve so far every 5M env steps to <run>/checkpoints/ (n_seeds 1)
   n_seeds: 1  # while automatically take seeds from 1 to n_seeds
   vmap_across_seeds: true
   validation:

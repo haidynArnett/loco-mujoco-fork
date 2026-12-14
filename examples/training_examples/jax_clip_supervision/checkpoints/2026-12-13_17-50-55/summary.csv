@@ -1,0 +1,6 @@
+chunk,env_steps_M,ep_len,return_per_step,critic_gap,speed_reward,agent,best_ep_len
+1,20.0,116.1,0.364,5.02,1.89,chunk_01/CLIPSupervisionJax_saved.pkl,False
+2,40.0,158.2,0.347,5.34,2.03,chunk_02/CLIPSupervisionJax_saved.pkl,True
+3,60.0,62.4,0.269,16.05,1.77,chunk_03/CLIPSupervisionJax_saved.pkl,False
+4,79.9,84.6,0.293,11.51,2.08,chunk_04/CLIPSupervisionJax_saved.pkl,False
+5,99.9,74.6,0.252,17.2,1.79,chunk_05/CLIPSupervisionJax_saved.pkl,False

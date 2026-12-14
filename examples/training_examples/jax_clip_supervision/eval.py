@@ -4,16 +4,16 @@ import os
 from datetime import datetime
 
 from loco_mujoco import TaskFactory
-from loco_mujoco.algorithms import CLIPSupervisionJax
+from loco_mujoco import algorithms
 from loco_mujoco.task_factories import CustomDatasetConf
 from loco_mujoco.trajectory import Trajectory
 from omegaconf import OmegaConf
 
-from clip_supervision import encode_texts
+from clip_supervision_style_helper import encode_texts, project
 
 os.environ["XLA_FLAGS"] = "--xla_gpu_triton_gemm_any=True"
 parser = argparse.ArgumentParser(description="Evaluate a CLIP-supervision policy.")
-parser.add_argument("--path", required=True, help="Saved CLIPSupervisionJax agent pickle")
+parser.add_argument("--path", required=True, help="Saved CLIP(Encoder)SupervisionJax agent pickle")
 group = parser.add_mutually_exclusive_group(required=True)
 group.required = False
 group.add_argument("--text", help="Run one custom natural-language style command")
@@ -26,19 +26,28 @@ parser.add_argument("--use-mujoco", action="store_true")
 parser.add_argument("--steps", type=int, default=10000)
 args = parser.parse_args()
 
-agent_conf, agent_state = CLIPSupervisionJax.load_agent(args.path)
+# the checkpoint's file name is <AlgorithmClass>_saved.pkl
+Algo = getattr(algorithms, os.path.basename(args.path).split("_saved")[0])
+agent_conf, agent_state = Algo.load_agent(args.path)
 config = agent_conf.config
 clip_model = config.experiment.clip_model
+_projection = OmegaConf.select(config, "experiment.clip_projection", default=None)
+
+
+def encode(texts):
+    """CLIP text embeddings, PCA-compressed when the checkpoint was trained with condition_dim."""
+    embeddings = encode_texts(texts, model_name=clip_model)
+    return project(embeddings, OmegaConf.to_container(_projection)) if _projection is not None else embeddings
 
 if args.mix_text:
     if not 0.0 <= args.alpha <= 1.0:
         parser.error("--alpha must be between 0 and 1")
-    e_a, e_b = encode_texts(args.mix_text, model_name=clip_model)
+    e_a, e_b = encode(args.mix_text)
     rollouts = [((1.0 - args.alpha) * e_a + args.alpha * e_b, "custom_mix")]
 elif args.text:
-    rollouts = [(encode_texts([args.text], model_name=clip_model)[0], "custom")]
+    rollouts = [(encode([args.text])[0], "custom")]
 else:
-    e_walk, e_march = encode_texts(["walk normally", "march with high knees"], model_name=clip_model)
+    e_walk, e_march = encode(["walk normally", "march with high knees"])
     rollouts = [(e_walk, "walking"), (e_march, "marching")]
 
 factory = TaskFactory.get_factory_cls(config.experiment.task_factory.name)
@@ -66,11 +75,11 @@ eval_tag = datetime.now().strftime("clip_supervision_eval_%Y-%m-%d_%H-%M-%S_%f")
 for condition, video_name in rollouts:
     env._viewer_params["recorder_params"] = {"tag": eval_tag, "video_name": video_name}
     if args.use_mujoco:
-        CLIPSupervisionJax.play_policy_mujoco(env, agent_conf, agent_state, deterministic=False,
+        Algo.play_policy_mujoco(env, agent_conf, agent_state, deterministic=False,
                                               n_steps=args.steps, record=True,
                                               train_state_seed=args.train_state_seed, condition=condition)
     else:
-        CLIPSupervisionJax.play_policy(env, agent_conf, agent_state, deterministic=False,
+        Algo.play_policy(env, agent_conf, agent_state, deterministic=False,
                                        n_steps=args.steps, n_envs=1, record=True,
                                        train_state_seed=args.train_state_seed, condition=condition)
     print(f"Saved {video_name} rollout to: {env.video_file_path}")

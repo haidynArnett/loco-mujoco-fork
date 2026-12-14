@@ -10,8 +10,12 @@ from style_conditions import encode_texts  # noqa: E402
 
 
 def build_expert_text_conditions(trajectory_path, labels_path, transition_count, source_fps=30.0,
-                                 clip_model="ViT-B/32"):
-    """Give every expert transition the frozen CLIP embedding of its stride's caption."""
+                                 clip_model="ViT-B/32", condition_dim=None, projection=None):
+    """Give every expert transition the frozen CLIP embedding of its stride's caption.
+
+    With condition_dim (or a saved projection) the embedding is compressed with PCA. Returns (conditions, captions,
+    projection); projection is None for the raw CLIP embedding.
+    """
     labels = pd.read_csv(labels_path)
     missing = {"style", "start_frame", "end_frame", "text"} - set(labels.columns)
     if missing:
@@ -21,7 +25,29 @@ def build_expert_text_conditions(trajectory_path, labels_path, transition_count,
     embeddings = encode_texts(captions.tolist(), model_name=clip_model)
 
     rows = stride_rows(trajectory_path, labels, transition_count, source_fps)
-    return embeddings[caption_ids[rows]].astype(np.float32), captions.tolist()
+    conditions = embeddings[caption_ids[rows]].astype(np.float32)
+    if projection is None and condition_dim:
+        projection = fit_pca(conditions, condition_dim)
+    if projection is not None:
+        conditions = project(conditions, projection)
+    return conditions, captions.tolist(), projection
+
+
+def fit_pca(embeddings, condition_dim):
+    """PCA of the per-transition caption embeddings, capped at the number of directions the captions span."""
+    mean = embeddings.mean(0)
+    _, _, vt = np.linalg.svd(embeddings - mean, full_matrices=False)
+    k = min(int(condition_dim), len(np.unique(embeddings, axis=0)) - 1)  # n distinct captions span n - 1 directions
+    if k < condition_dim:
+        print(f"condition_dim {condition_dim} capped at {k}: the captions span only {k} directions")
+    return {"mean": mean.tolist(), "components": vt[:k].tolist()}
+
+
+def project(embeddings, projection):
+    """Map CLIP embeddings (..., 512) to the PCA condition (..., k)."""
+    mean = np.asarray(projection["mean"], dtype=np.float32)
+    components = np.asarray(projection["components"], dtype=np.float32)
+    return ((np.asarray(embeddings, dtype=np.float32) - mean) @ components.T).astype(np.float32)
 
 
 def stride_rows(trajectory_path, labels, transition_count, source_fps):

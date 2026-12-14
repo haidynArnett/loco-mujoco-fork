@@ -1,0 +1,3 @@
+[2026-12-13 18:05:55,916][jax._src.xla_bridge][INFO] - Unable to initialize backend 'tpu': INTERNAL: Failed to open libtpu.so: libtpu.so: cannot open shared object file: No such file or directory
+[2026-12-13 18:05:56,692][root][INFO] - Using JAX default device: cuda:0.
+[2026-12-13 18:05:56,726][root][INFO] - Using JAX default device: cuda:0.

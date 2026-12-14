@@ -6,7 +6,7 @@ import jax.numpy as jnp
 import wandb
 from dataclasses import fields
 from loco_mujoco import TaskFactory
-from loco_mujoco.algorithms import CLIPSupervisionJax
+from loco_mujoco import algorithms
 from loco_mujoco.utils.metrics import QuantityContainer
 from loco_mujoco.utils import MetricsHandler
 from loco_mujoco.trajectory import Trajectory
@@ -23,6 +23,8 @@ from clip_supervision_style_helper import build_expert_text_conditions
 @hydra.main(version_base=None, config_path="./", config_name="conf")
 def experiment(config: DictConfig):
     try:
+        # CLIPSupervisionJax (raw 512-d CLIP condition) or CLIPEncoderSupervisionJax (learned 512 -> encoder_dim)
+        Algo = getattr(algorithms, OmegaConf.select(config, "experiment.algorithm", default="CLIPSupervisionJax"))
 
         expert_dataset_path = "expert_traj.npz"
 
@@ -84,19 +86,30 @@ def experiment(config: DictConfig):
         # Pair every expert transition with the frozen CLIP embedding of its stride's caption (no gait attributes).
         repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
         labels_path = os.path.join(repo_root, "h1_style_data", "labels", "stride_labels.csv")
-        expert_conditions, captions = build_expert_text_conditions(
-            custom_traj_path, labels_path, expert_dataset.observations.shape[0],
-            source_fps=float(config.experiment.source_fps), clip_model=config.experiment.clip_model)
-        assert expert_conditions.shape[1] == config.experiment.style_dim, "style_dim must equal the CLIP width."
-        with open_dict(config.experiment):
-            config.experiment.captions = captions
-
-        # get initial agent configuration
+        # A resumed run reuses the checkpoint's PCA projection (if any), so its conditions stay the same.
         resume_path = OmegaConf.select(config, "experiment.resume_path", default=None)
         resume_state = None
         if resume_path:
             resume_path = to_absolute_path(resume_path)
-            agent_conf, resume_state = CLIPSupervisionJax.load_agent(resume_path)
+            agent_conf, resume_state = Algo.load_agent(resume_path)
+            projection = OmegaConf.select(agent_conf.config, "experiment.clip_projection", default=None)
+            projection = OmegaConf.to_container(projection) if projection is not None else None
+            condition_dim = None
+        else:
+            projection = None
+            condition_dim = OmegaConf.select(config, "experiment.condition_dim", default=None)
+        expert_conditions, captions, projection = build_expert_text_conditions(
+            custom_traj_path, labels_path, expert_dataset.observations.shape[0],
+            source_fps=float(config.experiment.source_fps), clip_model=config.experiment.clip_model,
+            condition_dim=condition_dim, projection=projection)
+        with open_dict(config.experiment):
+            config.experiment.captions = captions
+            config.experiment.style_dim = int(expert_conditions.shape[1])
+            config.experiment.clip_projection = projection
+        print("condition width:", config.experiment.style_dim, "(PCA)" if projection else "(raw CLIP)")
+
+        # get initial agent configuration
+        if resume_path:
             # Keep the checkpoint's model and optimizer configuration, changing only
             # the number of additional environment steps for this continuation.
             with open_dict(agent_conf.config.experiment):
@@ -116,7 +129,7 @@ def experiment(config: DictConfig):
                                "continuation_timesteps": config.experiment.total_timesteps,
                                "proportion_env_reward": config.experiment.proportion_env_reward})
         else:
-            agent_conf = CLIPSupervisionJax.init_agent_conf(env, config)
+            agent_conf = Algo.init_agent_conf(env, config)
             agent_conf = agent_conf.add_style_data(expert_dataset, expert_conditions)
         run.config.update({"clip_model": config.experiment.clip_model, "captions": captions})
 
@@ -124,10 +137,13 @@ def experiment(config: DictConfig):
         mh = MetricsHandler(config, env) if config.experiment.validation.active else None
 
         # build training function
+        # optional checkpoints during training: <run folder>/checkpoints/step_<N>M/ every checkpoint_every env steps
+        checkpoint_every = OmegaConf.select(config, "experiment.checkpoint_every", default=None)
+        ckpt = dict(checkpoint_every=checkpoint_every, checkpoint_dir=os.path.join(result_dir, "checkpoints"))
         if resume_state is None:
-            train_fn = CLIPSupervisionJax.build_train_fn(env, agent_conf, mh=mh)
+            train_fn = Algo.build_train_fn(env, agent_conf, mh=mh, **ckpt)
         else:
-            train_fn = CLIPSupervisionJax.build_resume_train_fn(env, agent_conf, mh=mh)
+            train_fn = Algo.build_resume_train_fn(env, agent_conf, mh=mh, **ckpt)
 
         # jit and vmap training function
         train_fn = jax.jit(jax.vmap(train_fn)) if config.experiment.n_seeds > 1 else jax.jit(train_fn)
@@ -145,7 +161,7 @@ def experiment(config: DictConfig):
 
         # save agent state
         agent_state = out["agent_state"]
-        save_path = CLIPSupervisionJax.save_agent(result_dir, agent_conf, agent_state)
+        save_path = Algo.save_agent(result_dir, agent_conf, agent_state)
         run.config.update({"agent_save_path": save_path})
 
         import time
@@ -204,11 +220,12 @@ def experiment(config: DictConfig):
 
         print(f"Time taken to log metrics: {time.time() - t_start}s")
         # run the environment with the trained agent to record video
-        CLIPSupervisionJax.play_policy(env, agent_conf, agent_state, deterministic=True, n_steps=200, n_envs=1,
-                                       record=True, train_state_seed=0,
-                                       condition=jnp.asarray(expert_conditions[0]))
-        video_file = env.video_file_path
-        run.log({"Agent Video": wandb.Video(video_file)})
+        if OmegaConf.select(config, "experiment.record_video", default=True):
+            Algo.play_policy(env, agent_conf, agent_state, deterministic=True, n_steps=200, n_envs=1,
+                                           record=True, train_state_seed=0,
+                                           condition=jnp.asarray(expert_conditions[0]))
+            video_file = env.video_file_path
+            run.log({"Agent Video": wandb.Video(video_file)})
         wandb.finish()
 
     except Exception:

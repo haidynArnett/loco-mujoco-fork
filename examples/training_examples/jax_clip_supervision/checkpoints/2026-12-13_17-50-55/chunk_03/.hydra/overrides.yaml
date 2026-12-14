@@ -1,0 +1,3 @@
+- experiment.total_timesteps=20e6
+- experiment.record_video=false
+- experiment.resume_path=/home/kc590/Robotics/loco-mujoco-fork/examples/training_examples/jax_clip_supervision/checkpoints/2026-12-13_17-50-55/chunk_02/CLIPSupervisionJax_saved.pkl
