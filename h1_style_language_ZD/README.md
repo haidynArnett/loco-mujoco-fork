@@ -27,7 +27,7 @@ curl -L $URL/onnx/model.onnx -o $ENC/model.onnx; curl -L $URL/vocab.txt -o $ENC/
 pip install onnxruntime
 
 # walk some sentences (start in the repo root; recorder and scores: h1_style_eval/README.md)
-cd h1_style_language
+cd h1_style_language_ZD
 AGENT=$PWD/results/LANG_s13/training_output/InfoGAILJax_saved.pkl
 python text_head.py $ENC conds ../h1_style_eval/runs/conds.json "walk normally" "lift your knees a bit" "march like a soldier on parade"
 cd ../h1_style_eval
